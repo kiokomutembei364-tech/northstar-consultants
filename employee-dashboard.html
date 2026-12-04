@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Employee portal — NorthStar Procurement Consultants</title>
+<meta name="description" content="Manage customer enquiries with NorthStar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/css/styles.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23b8862f' d='M12 1.5l2.4 8.1 8.1 2.4-8.1 2.4-2.4 8.1-2.4-8.1-8.1-2.4 8.1-2.4z'/%3E%3C/svg%3E">
+<script defer src="assets/js/boot.js"></script>
+<script defer src="assets/js/auth.js"></script>
+<script defer src="assets/js/employee-dashboard.js"></script>
+</head>
+<body class="admin-body">
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="container site-header__inner">
+    <a class="brand" href="/" aria-label="NorthStar Procurement Consultants — home">
+      <svg class="brand__mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <circle class="ring" cx="20" cy="20" r="18" stroke="currentColor" stroke-width="1"/>
+        <path d="M20 4l3 13 13 3-13 3-3 13-3-13-13-3 13-3 3-13z" fill="currentColor"/>
+      </svg>
+      <span class="brand__text">
+        <span class="brand__name">NorthStar</span>
+        <span class="brand__tag">Procurement Consultants</span>
+      </span>
+    </a>
+    <div style="display: flex; align-items: center; gap: 1rem;">
+      <span id="user-greeting" style="font-size: 0.875rem; color: var(--muted);"></span>
+      <a class="btn btn--ghost" href="/">Back to site</a>
+      <a class="btn btn--ghost" href="/admin">Admin (Basic auth)</a>
+      <button class="btn btn--ghost" id="logout-btn">Sign out</button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="section section--tight">
+    <div class="container admin-shell">
+      <div class="admin-top">
+        <div class="admin-top__title">
+          <h1>Employee portal</h1>
+          <p>Manage customer enquiries and update their status.</p>
+        </div>
+        <div class="admin-top__actions">
+          <div class="filters">
+            <button class="filter-btn is-active" data-status="all">All</button>
+            <button class="filter-btn" data-status="new">New</button>
+            <button class="filter-btn" data-status="contacted">Contacted</button>
+            <button class="filter-btn" data-status="closed">Closed</button>
+          </div>
+          <button class="btn btn--ghost" id="refresh-btn">Refresh</button>
+          <a class="btn" href="/contact">New enquiry &rarr;</a>
+        </div>
+      </div>
+
+      <div class="admin-stats">
+        <div class="stat-pill">
+          <div class="stat-pill__value" data-count-for="total">—</div>
+          <div class="stat-pill__label">Total enquiries</div>
+        </div>
+        <div class="stat-pill">
+          <div class="stat-pill__value" data-count-for="new">—</div>
+          <div class="stat-pill__label">New</div>
+        </div>
+        <div class="stat-pill">
+          <div class="stat-pill__value" data-count-for="contacted">—</div>
+          <div class="stat-pill__label">In progress</div>
+        </div>
+        <div class="stat-pill">
+          <div class="stat-pill__value" data-count-for="closed">—</div>
+          <div class="stat-pill__label">Closed</div>
+        </div>
+      </div>
+
+      <div class="admin-error" id="dashboard-error" role="alert"></div>
+
+      <div class="admin-toolbar">
+        <label style="font-size: 0.8125rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em;">Change an enquiry&rsquo;s status below &mdash; the customer sees the update immediately.</label>
+      </div>
+
+      <div class="table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>From</th>
+              <th>Email</th>
+              <th>Service</th>
+              <th>Message</th>
+              <th>Status</th>
+              <th>Received</th>
+            </tr>
+          </thead>
+          <tbody id="employee-rows"></tbody>
+        </table>
+      </div>
+
+      <div class="admin-empty" id="employee-empty" style="display: none;">
+        <p>No enquiries match the current filter.</p>
+      </div>
+
+      <p class="admin-note">
+        Customer enquiries arrive through the website contact form. Use the status
+        dropdown to keep customers informed as work progresses.
+      </p>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-bottom" style="border-top: 0; padding-top: 1rem; justify-content: center;">
+      <p style="font-size: 0.8125rem; color: var(--muted); margin: 0;">
+        &copy; <span data-year>2026</span> NorthStar Procurement Consultants.
+      </p>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
