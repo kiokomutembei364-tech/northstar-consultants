@@ -20,13 +20,16 @@
   function api(path, options) {
     options = options || {};
     options.headers = options.headers || {};
-    options.headers["Accept"] = "application/json";
-    if (options.body && typeof options.body !== "string" && !(options.body instanceof FormData)) {
+    // Always ensure JSON bodies get the proper content type
+    if (options.body && typeof options.body === "string") {
+      if (!options.headers["Content-Type"]) {
+        options.headers["Content-Type"] = "application/json";
+      }
+    } else if (options.body && typeof options.body !== "string" && !(options.body instanceof FormData)) {
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(options.body);
-    } else if (typeof options.body === "string" && !options.headers["Content-Type"]) {
-      options.headers["Content-Type"] = "application/json";
     }
+    options.headers["Accept"] = "application/json";
     return fetch(API + path, options);
   }
 
