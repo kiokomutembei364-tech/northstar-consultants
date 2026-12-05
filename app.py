@@ -44,7 +44,7 @@ from pydantic import BaseModel, EmailStr, Field, field_validator, model_validato
 # ---------------------------------------------------------------------------
 
 BASE_DIR = Path(__file__).resolve().parent
-PUBLIC_DIR = BASE_DIR / "public"
+PUBLIC_DIR = BASE_DIR
 DATA_DIR = Path(os.environ.get("DATA_DIR", str(BASE_DIR / "data")))
 DB_PATH = DATA_DIR / "northstar.db"
 SESSION_COOKIE = "ns_session"
