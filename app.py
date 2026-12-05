@@ -455,13 +455,20 @@ async def security_headers(request: Request, call_next):
 
 
 @app.post("/api/auth/register", status_code=status.HTTP_201_CREATED)
-def register(payload: RegisterIn, request: Request, response: Response):
+def register(request: Request, response: Response):
     client_ip = request.client.host if request.client else "unknown"
     if not auth_limiter.allow(client_ip):
         raise HTTPException(status_code=429, detail="Too many requests.")
-
-    if payload.role == "employee":
-        supplied = (payload.employee_code or "").strip()
+    
+    # Read body as text and parse as JSON (handles missing Content-Type)
+    body_text = "(await request.body()).decode().strip()"
+    try:
+        payload = json.loads(body_text)
+    except:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+    
+    if payload.get("role") == "employee":
+        supplied = (payload.get("employee_code") or "").strip()
         if not EMPLOYEE_INVITE_CODE:
             raise HTTPException(
                 status_code=403,
@@ -477,17 +484,19 @@ def register(payload: RegisterIn, request: Request, response: Response):
                 status_code=403,
                 detail="Invalid employee invite code.",
             )
-
+    
     with connect() as conn:
         existing_email = None
         existing_phone = None
-        if payload.email:
+        email = payload.get("email")
+        phone = payload.get("phone")
+        if email:
             existing_email = conn.execute(
-                "SELECT id FROM users WHERE email = ?", (payload.email,)
+                "SELECT id FROM users WHERE email = ?", (email,)
             ).fetchone()
-        if payload.phone:
+        if phone:
             existing_phone = conn.execute(
-                "SELECT id FROM users WHERE phone = ?", (payload.phone,)
+                "SELECT id FROM users WHERE phone = ?", (phone,)
             ).fetchone()
         if existing_email:
             raise HTTPException(
@@ -543,12 +552,19 @@ def register(payload: RegisterIn, request: Request, response: Response):
 
 
 @app.post("/api/auth/login")
-def login(payload: LoginIn, request: Request, response: Response):
+def login(request: Request):
     client_ip = request.client.host if request.client else "unknown"
     if not auth_limiter.allow(client_ip):
         raise HTTPException(status_code=429, detail="Too many requests.")
-
-    identifier = payload.identifier.strip()
+    
+    # Read body as text and parse as JSON (handles missing Content-Type)
+    body_text = "(await request.body()).decode().strip()"
+    try:
+        payload = json.loads(body_text)
+    except:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+    
+    identifier = payload.get("identifier", "").strip()
     with connect() as conn:
         row = None
         if re.match(r"^\+?\d", identifier):
