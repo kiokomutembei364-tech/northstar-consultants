@@ -9,6 +9,7 @@ Run locally:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import re
@@ -23,7 +24,7 @@ from threading import Lock
 from typing import Literal
 
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
-from passlib.context import CryptContext
+import bcrypt
 from fastapi import (
     Body,
     Depends,
@@ -75,7 +76,7 @@ if not ADMIN_PASSWORD:
     else:
         print("[northstar] Development admin login: admin / northstar-dev")
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+EMPLOYEE_INVITE_CODE = os.environ.get("EMPLOYEE_INVITE_CODE", "").strip()
 serializer = URLSafeTimedSerializer(SESSION_SECRET, salt="northstar-session")
 
 # ---------------------------------------------------------------------------
@@ -139,12 +140,34 @@ def hash_ip(ip: str) -> str:
     return hashlib.sha256((IP_SALT + ip).encode("utf-8")).hexdigest()[:16]
 
 
+def _password_digest(password: str) -> bytes:
+    """SHA-256 then base64 so bcrypt always gets a fixed 44-byte input.
+
+    bcrypt only considers the first 72 bytes and recent releases reject
+    longer inputs, so hashing first keeps any password length safe.
+    """
+    return base64.b64encode(hashlib.sha256(password.encode("utf-8")).digest())
+
+
 def hash_password(password: str) -> str:
-    return pwd_context.hash(password)
+    return "$sha256$" + bcrypt.hashpw(
+        _password_digest(password), bcrypt.gensalt(rounds=12)
+    ).decode("utf-8")
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return pwd_context.verify(plain, hashed)
+    try:
+        if hashed.startswith("$sha256$"):
+            return bcrypt.checkpw(
+                _password_digest(plain),
+                hashed[len("$sha256$") :].encode("utf-8"),
+            )
+        # Legacy passlib hashes stored the raw password.
+        return bcrypt.checkpw(
+            plain.encode("utf-8")[:72], hashed.encode("utf-8")
+        )
+    except (ValueError, TypeError):
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -255,6 +278,7 @@ class RegisterIn(BaseModel):
     country_code: str | None = Field(default=None, max_length=10)
     password: str = Field(min_length=6, max_length=128)
     role: Literal["customer", "employee"] = "customer"
+    employee_code: str | None = Field(default=None, max_length=64)
     terms: bool
     remember: bool = False
 
@@ -305,16 +329,6 @@ class RegisterIn(BaseModel):
         if value not in ("customer", "employee"):
             raise ValueError("role must be 'customer' or 'employee'")
         return value
-
-    @field_validator("country_code")
-    @classmethod
-    def normalise_country_code(cls, value):
-        if value is None:
-            return None
-        cc = value.strip()
-        if not cc.startswith("+"):
-            cc = "+" + cc
-        return cc
 
     @model_validator(mode="after")
     def at_least_one_contact(self):
@@ -445,6 +459,24 @@ def register(payload: RegisterIn, request: Request, response: Response):
     client_ip = request.client.host if request.client else "unknown"
     if not auth_limiter.allow(client_ip):
         raise HTTPException(status_code=429, detail="Too many requests.")
+
+    if payload.role == "employee":
+        supplied = (payload.employee_code or "").strip()
+        if not EMPLOYEE_INVITE_CODE:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Employee registration is closed. Contact NorthStar "
+                    "management for access."
+                ),
+            )
+        if not supplied or not secrets.compare_digest(
+            supplied, EMPLOYEE_INVITE_CODE
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Invalid employee invite code.",
+            )
 
     with connect() as conn:
         existing_email = None

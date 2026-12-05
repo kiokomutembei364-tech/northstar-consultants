@@ -45,6 +45,21 @@
 
   if (registerForm) {
     var registerBtn = document.getElementById("register-btn");
+    var roleSelect = document.getElementById("register-role");
+    var employeeCodeField = document.getElementById("register-employee-code-field");
+    var employeeCodeInput = document.getElementById("register-employee-code");
+
+    function syncEmployeeCode() {
+      if (!roleSelect || !employeeCodeField) return;
+      var isEmployee = roleSelect.value === "employee";
+      employeeCodeField.hidden = !isEmployee;
+      if (employeeCodeInput) employeeCodeInput.required = isEmployee;
+    }
+    if (roleSelect) {
+      roleSelect.addEventListener("change", syncEmployeeCode);
+      syncEmployeeCode();
+    }
+
     registerForm.addEventListener("submit", async function (event) {
       event.preventDefault();
       NS.clearFormStatus("register");
@@ -62,7 +77,8 @@
             phone: phone,
             country_code: phone ? cc : null,
             password: document.getElementById("register-password").value,
-            role: document.getElementById("register-role").value,
+            role: roleSelect.value,
+            employee_code: employeeCodeInput ? employeeCodeInput.value.trim() || null : null,
             terms: document.getElementById("register-terms").checked,
           }),
         });
