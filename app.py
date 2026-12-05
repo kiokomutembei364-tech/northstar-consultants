@@ -4,9 +4,8 @@ Customers and employees register/login with email OR phone (any country) +
 password (min 6 chars). Sessions are signed, HttpOnly cookies.
 
 Run locally:
-    uvicorn app:app --host 0.0.0.0 --port 8000 --env-file .env
+    uvicorn app:app --host 0.0.0.0 --port 8000 --env-file
 """
-
 from __future__ import annotations
 
 import base64
@@ -51,6 +50,7 @@ DB_PATH = DATA_DIR / "northstar.db"
 SESSION_COOKIE = "ns_session"
 SESSION_MAX_AGE = 7 * 24 * 60 * 60  # 7 days
 SITE_VERSION = "1.1.0"
+
 MAX_MESSAGE = 4000
 
 ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
@@ -79,10 +79,10 @@ if not ADMIN_PASSWORD:
 EMPLOYEE_INVITE_CODE = os.environ.get("EMPLOYEE_INVITE_CODE", "").strip()
 serializer = URLSafeTimedSerializer(SESSION_SECRET, salt="northstar-session")
 
+
 # ---------------------------------------------------------------------------
 # Database
 # ---------------------------------------------------------------------------
-
 
 def connect() -> sqlite3.Connection:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -402,6 +402,7 @@ class RateLimiter:
 enquiry_limiter = RateLimiter(limit=5, window_seconds=600)
 auth_limiter = RateLimiter(limit=10, window_seconds=300)
 
+
 # ---------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------
@@ -455,20 +456,13 @@ async def security_headers(request: Request, call_next):
 
 
 @app.post("/api/auth/register", status_code=status.HTTP_201_CREATED)
-def register(request: Request, response: Response):
+def register(payload: RegisterIn, request: Request, response: Response):
     client_ip = request.client.host if request.client else "unknown"
     if not auth_limiter.allow(client_ip):
         raise HTTPException(status_code=429, detail="Too many requests.")
     
-    # Read body as text and parse as JSON (handles missing Content-Type)
-    body_text = "(await request.body()).decode().strip()"
-    try:
-        payload = json.loads(body_text)
-    except:
-        raise HTTPException(status_code=400, detail="Invalid JSON body")
-    
-    if payload.get("role") == "employee":
-        supplied = (payload.get("employee_code") or "").strip()
+    if payload.role == "employee":
+        supplied = (payload.employee_code or "").strip()
         if not EMPLOYEE_INVITE_CODE:
             raise HTTPException(
                 status_code=403,
@@ -552,19 +546,12 @@ def register(request: Request, response: Response):
 
 
 @app.post("/api/auth/login")
-def login(request: Request):
+def login(payload: LoginIn, request: Request):
     client_ip = request.client.host if request.client else "unknown"
     if not auth_limiter.allow(client_ip):
         raise HTTPException(status_code=429, detail="Too many requests.")
     
-    # Read body as text and parse as JSON (handles missing Content-Type)
-    body_text = "(await request.body()).decode().strip()"
-    try:
-        payload = json.loads(body_text)
-    except:
-        raise HTTPException(status_code=400, detail="Invalid JSON body")
-    
-    identifier = payload.get("identifier", "").strip()
+    identifier = payload.identifier.strip()
     with connect() as conn:
         row = None
         if re.match(r"^\+?\d", identifier):
@@ -801,7 +788,6 @@ app.add_api_route(
     methods=["GET"],
 )
 
-
 def dashboard_guard(request: Request):
     user = get_current_user(request)
     if not user:
@@ -818,5 +804,3 @@ app.mount(
     StaticFiles(directory=PUBLIC_DIR, html=True),
     name="static",
 )
-
-# Registration 422 fix: forms.js now sends explicit Content-Type header
