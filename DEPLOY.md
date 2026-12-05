@@ -58,11 +58,19 @@ copy .env.example .env
    - `SESSION_SECRET` = (choose a random string)
    - `ENV` = `production`
    - `IP_SALT` = (choose a random string)
+   - `EMPLOYEE_INVITE_CODE` = (the code you give staff so they can register as employees)
 5. Click **Create Web Service**.
 
 Your site will be live at something like `https://northstar-consultants.onrender.com`.
 
 The free tier spins down after inactivity (first request takes ~30s to wake up).
+
+> **Important — free tier storage.** Render's free web services have an
+> **ephemeral filesystem**: `data/northstar.db` (accounts and enquiries) is
+> wiped whenever the service restarts or redeploys. The marketing pages and the
+> portals work, but sign-ups do not survive a restart. For durable data, either
+> attach a paid Render disk, or move to PostgreSQL and replace the SQLite
+> `connect()` helper in `app.py`.
 
 ## Hosting — Option B: Netlify (backend via serverless functions)
 
@@ -83,16 +91,24 @@ Set these environment variables on your host:
 - `ADMIN_PASSWORD=<strong-password>`
 - `SESSION_SECRET=<random-string>`
 - `IP_SALT=<random-string>`
+- `EMPLOYEE_INVITE_CODE=<staff-invite-code>` (employee sign-up is refused when unset)
 - `DATA_DIR` (optional — where SQLite lives; defaults to `./data`)
 
 ## Admin access
 
 - **Dashboard** (`/dashboard/employee`) — sign in as an `employee` user to view and update enquiry statuses.
+- **Employee sign-up** — the register page asks for the `EMPLOYEE_INVITE_CODE`; customers can sign up freely.
 - **Legacy admin** (`/admin`) — Basic auth with `ADMIN_USER` / `ADMIN_PASSWORD` from your env.
 
 ## File structure (what to deploy)
 
-Deploy everything inside `northstar-app/` **except** `.venv/`, `.env`, and `data/*.db`:
+The GitHub repo for this project keeps the site files **flat at the repository
+root** (`index.html`, `styles.css`, `main.js`, `app.py`, …), because that is how
+they were uploaded. `app.py` therefore serves static files from its own folder
+(`PUBLIC_DIR = BASE_DIR`), and the HTML links to `styles.css` / `main.js`
+directly. Locally the same files also exist under `public/` with an
+`assets/css` + `assets/js` layout; `tests/build_flat.py` regenerates the flat
+copy (`deploy-flat/`) from `public/` whenever you change the site.
 
 ```
 northstar-app/
@@ -102,26 +118,27 @@ northstar-app/
 ├── Procfile               # Alternative process file
 ├── .env.example           # Copy to .env and edit
 ├── .gitignore
-├── public/
-│   ├── index.html
-│   ├── services.html
-│   ├── about.html
-│   ├── contact.html
-│   ├── privacy.html
-│   ├── terms.html
-│   ├── login.html
-│   ├── register.html
-│   ├── customer-dashboard.html
-│   ├── employee-dashboard.html
-│   └── assets/
-│       ├── css/styles.css
-│       └── js/{boot,main,auth,forms,customer-dashboard,employee-dashboard}.js
+├── deploy-flat/           # Flat copy that matches the GitHub repo (generated)
+│   ├── index.html  services.html  about.html  contact.html
+│   ├── privacy.html  terms.html  login.html  register.html
+│   ├── customer-dashboard.html  employee-dashboard.html
+│   ├── styles.css
+│   ├── nav.js  boot.js  main.js  auth.js  forms.js
+│   ├── contact.js  customer-dashboard.js  employee-dashboard.js
+│   └── app.py
+├── public/                # Source layout with assets/css + assets/js
 └── data/                  # SQLite database (created automatically)
 ```
 
 ## Database
 
-SQLite is used (`data/northstar.db`). It's created automatically on first start. For production on Render, the DB persists on the instance's disk. If you need multiple app instances, switch to PostgreSQL by replacing the `connect()` function.
+SQLite is used (`data/northstar.db`). It's created automatically on first start.
+
+- **Local / VPS / paid Render disk:** the file persists between restarts.
+- **Render free tier:** the filesystem is ephemeral, so `data/northstar.db` is
+  recreated empty on every restart or redeploy. For durable production data,
+  attach a paid disk or move to PostgreSQL by replacing the `connect()`
+  function in `app.py`.
 
 ## Support email
 
