@@ -42,6 +42,17 @@
       </ul>
       <a class="btn nav__cta" href="/contact">Book a consultation</a>
     </nav>
+
+    <div id="nav-auth-guest" style="display: none; gap: 0.6rem; flex-wrap: wrap;">
+      <a class="btn btn--ghost" href="/login">Sign in</a>
+      <a class="btn" href="/register">Create account</a>
+    </div>
+
+    <div id="nav-auth-user" style="display: none; align-items: center; gap: 0.85rem; flex-wrap: wrap;">
+      <span id="nav-user-name" style="font-size: 0.85rem; color: var(--muted);"></span>
+      <a class="btn btn--ghost" href="/dashboard/customer">My portal</a>
+      <button class="btn btn--ghost" id="nav-logout">Sign out</button>
+    </div>
   </div>
 </header>
 
@@ -365,5 +376,6 @@
   </div>
 </footer>
 
+  <script defer src="nav.js"></script>
 </body>
 </html>

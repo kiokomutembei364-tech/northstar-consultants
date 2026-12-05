@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
-<script>document.documentElement.classList.add("js");</script>
+<script defer src="boot.js"></script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23b8862f' d='M12 1.5l2.4 8.1 8.1 2.4-8.1 2.4-2.4 8.1-2.4-8.1-8.1-2.4 8.1-2.4z'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -41,6 +41,17 @@
       </ul>
       <a class="btn nav__cta" href="contact.html">Book a consultation</a>
     </nav>
+
+    <div id="nav-auth-guest" style="display: none; gap: 0.6rem; flex-wrap: wrap;">
+      <a class="btn btn--ghost" href="/login">Sign in</a>
+      <a class="btn" href="/register">Create account</a>
+    </div>
+
+    <div id="nav-auth-user" style="display: none; align-items: center; gap: 0.85rem; flex-wrap: wrap;">
+      <span id="nav-user-name" style="font-size: 0.85rem; color: var(--muted);"></span>
+      <a class="btn btn--ghost" href="/dashboard/customer">My portal</a>
+      <button class="btn btn--ghost" id="nav-logout">Sign out</button>
+    </div>
   </div>
 </header>
 
@@ -124,7 +135,7 @@
         <h2>Contact</h2>
         <p>
           Questions about these terms can be sent to
-          <a href="mailto:kiokomutembei364@gmail.com">kiokomutembei364@gmail.com</a>.
+          <a href="mailto:hello@northstarprocurement.co.ke">hello@northstarprocurement.co.ke</a>.
         </p>
       </div>
     </div>
@@ -156,7 +167,7 @@
         <h3>Company</h3>
         <ul>
           <li><a href="about.html">About us</a></li>
-          <li><a href="about.html#founder">Goodluck Kioko</a></li>
+          <li><a href="about.html#founder">Goodluck Mutembei</a></li>
           <li><a href="services.html">Services</a></li>
           <li><a href="contact.html">Contact</a></li>
         </ul>
@@ -175,8 +186,8 @@
       <div class="footer-col">
         <h3>Get in touch</h3>
         <div class="footer-contact">
-          <a href="mailto:kiokomutembei364@gmail.com">kiokomutembei364@gmail.com</a>
-          <a href="tel:+254700000000">+254 700 000 000</a>
+          <a href="mailto:hello@northstarprocurement.co.ke">hello@northstarprocurement.co.ke</a>
+          <a href="tel:+254701076202">+254 701 076 202</a>
           <span>Nairobi, Kenya</span>
           <span>Mon–Fri, 8:00–17:00 EAT</span>
         </div>
@@ -195,5 +206,6 @@
 </footer>
 
 <script src="main.js" defer></script>
+  <script defer src="nav.js"></script>
 </body>
 </html>

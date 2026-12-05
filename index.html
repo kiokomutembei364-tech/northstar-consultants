@@ -56,42 +56,7 @@
   </div>
 </header>
 
-<script>
-(function () {
-  "use strict";
-  var NS = window.NorthStarAuth || {};
-  var guest = document.getElementById("nav-auth-guest");
-  var userBlock = document.getElementById("nav-auth-user");
-  var nameEl = document.getElementById("nav-user-name");
-  var logoutBtn = document.getElementById("nav-logout");
-
-  async function checkSession() {
-    try {
-      var res = await fetch("/api/auth/me");
-      var json = await res.json();
-      if (json.ok && json.user) {
-        if (guest) guest.style.display = "none";
-        if (userBlock) userBlock.style.display = "flex";
-        if (nameEl) nameEl.textContent = "Hi, " + (json.user.email || json.user.phone);
-        if (logoutBtn) {
-          logoutBtn.addEventListener("click", function () {
-            fetch("/api/auth/logout", { method: "POST" }).then(function () {
-              window.location.href = "/";
-            });
-          });
-        }
-      } else {
-        if (guest) guest.style.display = "flex";
-        if (userBlock) userBlock.style.display = "none";
-      }
-    } catch (_) {
-      if (guest) guest.style.display = "flex";
-      if (userBlock) userBlock.style.display = "none";
-    }
-  }
-  checkSession();
-})();
-</script>
+<script defer src="nav.js"></script>
 
 <main id="main">
 
