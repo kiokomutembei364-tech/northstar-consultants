@@ -52,10 +52,26 @@
       var user = json.user;
       greetingEl.textContent = "Signed in as " + (user.email || user.phone);
 
-      var list = await NS.api("/api/enquiries");
+      var list = await NS.api("/enquiries");
       var data = await list.json();
-      render(data.items || []);
-      setCounts(data);
+      var items = data.items || [];
+
+      var counts = { total: items.length, new: 0, contacted: 0, closed: 0 };
+      items.forEach(function (item) {
+        if (typeof counts[item.status] === "number") counts[item.status] += 1;
+      });
+      try {
+        var summary = await NS.api("/summary");
+        if (summary.ok) counts = await summary.json();
+      } catch (_) {
+        /* keep the counts derived from the list */
+      }
+
+      render(items);
+      setCounts(counts);
+      if (window.NorthStar3D) {
+        window.NorthStar3D.setData({ items: items, counts: counts });
+      }
     } catch (_) {
       showError("Could not load your enquiries. Please sign in again.");
     }

@@ -47,13 +47,24 @@
       var user = json.user;
       greetingEl.textContent = "Signed in as " + (user.email || user.phone);
 
-      var url = "/api/enquiries?limit=200";
+      var url = "/enquiries?limit=200";
       if (state.filter !== "all") url += "&status=" + encodeURIComponent(state.filter);
       var list = await NS.api(url);
       var data = await list.json();
       state.items = data.items || [];
       render(state.items);
-      setCounts(data);
+
+      var counts = { total: state.items.length, new: 0, contacted: 0, closed: 0 };
+      state.items.forEach(function (item) {
+        if (typeof counts[item.status] === "number") counts[item.status] += 1;
+      });
+      try {
+        var summary = await NS.api("/summary");
+        if (summary.ok) counts = await summary.json();
+      } catch (_) {
+        /* keep the counts derived from the list */
+      }
+      setCounts(counts);
     } catch (_) {
       showError("Could not load enquiries. Please sign in again.");
     }
@@ -150,7 +161,7 @@
 
   async function updateStatus(id, newStatus, badgeEl) {
     try {
-      var res = await NS.api("/api/enquiries/" + id, {
+      var res = await NS.api("/enquiries/" + id, {
         method: "PATCH",
         body: JSON.stringify({ status: newStatus }),
       });
@@ -159,6 +170,7 @@
       if (item) item.status = newStatus;
       badgeEl.className = badgeClass(newStatus);
       badgeEl.textContent = labelFor(newStatus);
+      load();
     } catch (_) {
       showError("Could not update status. Please try again.");
     }

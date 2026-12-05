@@ -16,7 +16,10 @@
 
       var cc = document.getElementById("login-cc").value;
       var identifierRaw = document.getElementById("login-identifier").value.trim();
-      var identifier = identifierRaw.startsWith("+") ? identifierRaw : cc + identifierRaw.replace(/^\+/, "");
+      var identifier = identifierRaw;
+      if (identifierRaw && identifierRaw.indexOf("@") === -1 && !identifierRaw.startsWith("+")) {
+        identifier = cc + identifierRaw.replace(/^\+/, "");
+      }
 
       try {
         var res = await NS.api("/auth/login", {
@@ -33,7 +36,7 @@
           var next = new URLSearchParams(window.location.search).get("next") || "/dashboard/" + (json.user && json.user.role || "customer");
           setTimeout(function () { window.location.href = next; }, 600);
         } else {
-          NS.showFormStatus("login", json.detail || "Sign in failed.", "error");
+          NS.showFormStatus("login", NS.errorText(json, "Sign in failed."), "error");
         }
       } catch (_) {
         NS.showFormStatus("login", "Unable to reach the server.", "error");
@@ -102,7 +105,7 @@
             NS.showFormStatus("register", "Account created. Please sign in.", "ok");
           }
         } else {
-          NS.showFormStatus("register", json.detail || "Registration failed.", "error");
+          NS.showFormStatus("register", NS.errorText(json, "Registration failed."), "error");
         }
       } catch (_) {
         NS.showFormStatus("register", "Unable to reach the server.", "error");

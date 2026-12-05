@@ -24,8 +24,19 @@
     if (options.body && typeof options.body !== "string" && !(options.body instanceof FormData)) {
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(options.body);
+    } else if (typeof options.body === "string" && !options.headers["Content-Type"]) {
+      options.headers["Content-Type"] = "application/json";
     }
     return fetch(API + path, options);
+  }
+
+  function errorText(json, fallback) {
+    var detail = json && json.detail;
+    if (typeof detail === "string" && detail) return detail;
+    if (Array.isArray(detail) && detail.length && detail[0] && detail[0].msg) {
+      return detail[0].msg;
+    }
+    return fallback;
   }
 
   function showFormStatus(formId, message, type) {
@@ -51,6 +62,7 @@
 
   window.NorthStarAuth = {
     api: api,
+    errorText: errorText,
     getCookie: getCookie,
     showFormStatus: showFormStatus,
     clearFormStatus: clearFormStatus,

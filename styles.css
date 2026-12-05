@@ -2334,3 +2334,322 @@ button {
     max-width: none;
   }
 }
+
+/* ==========================================================================
+   Customer portal — 3D engagement orbit
+   ========================================================================== */
+
+[data-tilt] {
+  transform: perspective(1200px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transform-style: preserve-3d;
+  transition: transform 0.35s var(--ease);
+  will-change: transform;
+}
+
+[data-tilt].is-dragging {
+  transition: none;
+}
+
+.portal3d {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 1rem;
+  margin: 0 0 1.15rem;
+}
+
+.portal3d__stage {
+  position: relative;
+  min-height: 360px;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 1px solid rgba(211, 162, 77, 0.28);
+  box-shadow:
+    0 28px 60px -34px rgba(10, 26, 43, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  background: radial-gradient(120% 100% at 20% 0%, #17334e 0%, #0a1a2b 55%, #06111d 100%);
+}
+
+.portal3d__stage canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.portal3d__veil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(58% 48% at 26% 16%, rgba(211, 162, 77, 0.16), transparent 62%),
+    radial-gradient(120% 90% at 50% 52%, transparent 52%, rgba(4, 12, 22, 0.58) 100%);
+}
+
+.portal3d__hud {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.portal3d__hud--tl {
+  top: 1.4rem;
+  left: 1.5rem;
+  max-width: 62%;
+}
+
+.portal3d__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--gold-soft);
+}
+
+.portal3d__pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 0 4px rgba(211, 162, 77, 0.16);
+  animation: portal3d-pulse 3.2s var(--ease) infinite;
+}
+
+@keyframes portal3d-pulse {
+  0%, 100% { box-shadow: 0 0 0 4px rgba(211, 162, 77, 0.16); }
+  50% { box-shadow: 0 0 0 7px rgba(211, 162, 77, 0.06); }
+}
+
+.portal3d__title {
+  margin-top: 0.55rem;
+  color: var(--white);
+  font-size: clamp(1.3rem, 2.1vw, 1.7rem);
+  letter-spacing: -0.015em;
+}
+
+.portal3d__sub {
+  margin-top: 0.4rem;
+  max-width: 34ch;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  color: rgba(228, 238, 247, 0.68);
+}
+
+.portal3d__hud--tr {
+  top: 1.4rem;
+  right: 1.4rem;
+}
+
+.portal3d__chips {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.4rem;
+}
+
+.portal3d__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(6px);
+  font-size: 0.7rem;
+  letter-spacing: 0.02em;
+  color: rgba(238, 245, 251, 0.85);
+}
+
+.portal3d__dot,
+.portal3d__key-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.portal3d__dot--new,
+.portal3d__key-dot--new { background: #e8bd72; box-shadow: 0 0 0 3px rgba(232, 189, 114, 0.18); }
+.portal3d__dot--progress,
+.portal3d__key-dot--progress { background: #9cc2e0; box-shadow: 0 0 0 3px rgba(156, 194, 224, 0.16); }
+.portal3d__dot--closed,
+.portal3d__key-dot--closed { background: #93a4b3; box-shadow: 0 0 0 3px rgba(147, 164, 179, 0.16); }
+
+.portal3d__hint {
+  position: absolute;
+  left: 1.5rem;
+  bottom: 1.1rem;
+  z-index: 2;
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(228, 238, 247, 0.45);
+  pointer-events: none;
+}
+
+.portal3d__aside {
+  display: flex;
+  flex-direction: column;
+  padding: 1.55rem 1.55rem 1.35rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+}
+
+.portal3d__aside-title {
+  font-size: 1.15rem;
+  letter-spacing: -0.01em;
+}
+
+.portal3d__aside-copy {
+  margin-top: 0.5rem;
+  font-size: 0.84rem;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.portal3d__keys {
+  display: grid;
+  gap: 0.65rem;
+  margin: 1.15rem 0 1.25rem;
+  padding: 0;
+  list-style: none;
+}
+
+.portal3d__keys li {
+  display: flex;
+  gap: 0.6rem;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.portal3d__keys strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.portal3d__key-dot {
+  margin-top: 0.42rem;
+}
+
+.portal3d__note {
+  margin-top: auto;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid rgba(211, 162, 77, 0.28);
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(211, 162, 77, 0.08), rgba(211, 162, 77, 0.02));
+}
+
+.portal3d__note-label {
+  display: block;
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--gold-deep);
+}
+
+.portal3d__note p {
+  margin-top: 0.3rem;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.portal3d__link {
+  margin-top: 1.15rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink);
+  text-decoration: none;
+  transition: color 0.2s var(--ease), gap 0.2s var(--ease);
+}
+
+.portal3d__link:hover {
+  color: var(--gold-deep);
+}
+
+.admin-stats .stat-pill {
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(10, 26, 43, 0.03);
+}
+
+.admin-stats .stat-pill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), rgba(211, 162, 77, 0.16), transparent 65%);
+  opacity: 0;
+  transition: opacity 0.3s var(--ease);
+}
+
+.admin-stats .stat-pill:hover {
+  border-color: rgba(211, 162, 77, 0.45);
+  box-shadow: var(--shadow-md);
+}
+
+.admin-stats .stat-pill:hover::after {
+  opacity: 1;
+}
+
+@media (max-width: 980px) {
+  .portal3d {
+    grid-template-columns: 1fr;
+  }
+
+  .portal3d__stage {
+    aspect-ratio: 4 / 3;
+    min-height: 320px;
+  }
+}
+
+@media (max-width: 620px) {
+  .portal3d__stage {
+    min-height: 300px;
+  }
+
+  .portal3d__hud--tl {
+    top: 1.1rem;
+    left: 1.1rem;
+    max-width: 78%;
+  }
+
+  .portal3d__sub {
+    display: none;
+  }
+
+  .portal3d__chips {
+    display: none;
+  }
+
+  .portal3d__hint {
+    left: 1.1rem;
+    bottom: 0.95rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-tilt] {
+    transform: none !important;
+    transition: none;
+  }
+
+  .portal3d__pulse {
+    animation: none;
+  }
+}
