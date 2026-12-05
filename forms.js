@@ -22,8 +22,9 @@
       }
 
       try {
-        var res = await NS.api("/auth/login", {
+        var res = await fetch("/api/auth/login", {
           method: "POST",
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             identifier: identifier,
             password: document.getElementById("login-password").value,
@@ -73,8 +74,9 @@
       var phone = phoneRaw ? (cc + phoneRaw.replace(/^\+/, "")) : null;
 
       try {
-        var res = await NS.api("/auth/register", {
+        var res = await fetch("/api/auth/register", {
           method: "POST",
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             email: document.getElementById("register-email").value.trim() || null,
             phone: phone,
@@ -89,8 +91,9 @@
         if (res.ok) {
           NS.showFormStatus("register", "Account created. Signing in&hellip;", "ok");
           // Auto-login after registration
-          var loginRes = await NS.api("/auth/login", {
+          var loginRes = await fetch("/api/auth/login", {
             method: "POST",
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               identifier: (document.getElementById("register-email").value.trim() || phone),
               password: document.getElementById("register-password").value,
