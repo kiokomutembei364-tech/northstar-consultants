@@ -802,3 +802,5 @@ app.mount(
     StaticFiles(directory=PUBLIC_DIR, html=True),
     name="static",
 )
+
+# Registration 422 fix: forms.js now sends explicit Content-Type header
