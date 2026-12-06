@@ -10,19 +10,26 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
+import json
 import os
 import re
 import secrets
+import smtplib
 import sqlite3
+import ssl
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 from ipaddress import ip_address
 from pathlib import Path
 from threading import Lock
 from typing import Literal
-from urllib.parse import unquote
+from urllib.error import HTTPError, URLError
+from urllib.parse import unquote, urlencode
+from urllib.request import Request as UrlRequest, urlopen
 
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 import bcrypt
@@ -144,6 +151,61 @@ EMPLOYEE_INVITE_CODE = os.environ.get("EMPLOYEE_INVITE_CODE", "").strip()
 serializer = URLSafeTimedSerializer(SESSION_SECRET, salt="northstar-session")
 
 
+def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, value))
+
+
+OTP_ENABLED = os.environ.get("OTP_ENABLED", "").lower() in {
+    "1", "true", "yes", "on",
+}
+OTP_TTL_SECONDS = _env_int("OTP_TTL_SECONDS", 600, 120, 1800)
+OTP_MAX_ATTEMPTS = _env_int("OTP_MAX_ATTEMPTS", 5, 3, 10)
+OTP_RESEND_SECONDS = _env_int("OTP_RESEND_SECONDS", 60, 30, 300)
+
+SMTP_HOST = os.environ.get("SMTP_HOST", "").strip()
+SMTP_PORT = _env_int("SMTP_PORT", 587, 1, 65535)
+SMTP_USER = os.environ.get("SMTP_USER", "").strip()
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+SMTP_FROM = os.environ.get("SMTP_FROM", "").strip() or SMTP_USER
+SMTP_SECURITY = os.environ.get("SMTP_SECURITY", "").strip().lower()
+
+TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID", "").strip()
+TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
+TWILIO_FROM_NUMBER = os.environ.get("TWILIO_FROM_NUMBER", "").strip()
+
+AFRICASTALKING_USERNAME = os.environ.get(
+    "AFRICASTALKING_USERNAME", ""
+).strip()
+AFRICASTALKING_API_KEY = os.environ.get("AFRICASTALKING_API_KEY", "").strip()
+AFRICASTALKING_FROM = os.environ.get("AFRICASTALKING_FROM", "").strip()
+
+
+def email_configured() -> bool:
+    return bool(SMTP_HOST and SMTP_FROM)
+
+
+def sms_configured() -> bool:
+    twilio = bool(
+        TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_FROM_NUMBER
+    )
+    africas_talking = bool(
+        AFRICASTALKING_USERNAME and AFRICASTALKING_API_KEY
+    )
+    return twilio or africas_talking
+
+
+OTP_ACTIVE = OTP_ENABLED and (email_configured() or sms_configured())
+if OTP_ENABLED and not OTP_ACTIVE:
+    print(
+        "[northstar] OTP_ENABLED is set but no email/SMS provider is "
+        "configured. Login codes are disabled."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Database
 # ---------------------------------------------------------------------------
@@ -189,6 +251,21 @@ def init_db() -> None:
                 FOREIGN KEY (user_id) REFERENCES users(id)
             );
 
+            CREATE TABLE IF NOT EXISTS otp_challenges (
+                id            TEXT PRIMARY KEY,
+                user_id       INTEGER NOT NULL,
+                role          TEXT NOT NULL,
+                code_hash     TEXT NOT NULL,
+                channel       TEXT NOT NULL
+                              CHECK (channel IN ('email', 'sms')),
+                destination   TEXT NOT NULL,
+                attempts      INTEGER NOT NULL DEFAULT 0,
+                consumed      INTEGER NOT NULL DEFAULT 0,
+                created_at    TEXT NOT NULL,
+                expires_at    TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id)
+            );
+
             CREATE INDEX IF NOT EXISTS idx_users_email    ON users(email);
             CREATE INDEX IF NOT EXISTS idx_users_phone    ON users(phone);
             CREATE INDEX IF NOT EXISTS idx_enquiries_user ON enquiries(user_id);
@@ -196,6 +273,8 @@ def init_db() -> None:
                 ON enquiries (created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_enquiries_status
                 ON enquiries (status);
+            CREATE INDEX IF NOT EXISTS idx_otp_expires
+                ON otp_challenges (expires_at);
             """
         )
 
@@ -467,6 +546,24 @@ class EnquiryIn(BaseModel):
         return value
 
 
+class OtpVerifyIn(BaseModel):
+    challenge: str = Field(min_length=16, max_length=128)
+    code: str = Field(min_length=6, max_length=6)
+    remember: bool = False
+
+    @field_validator("code")
+    @classmethod
+    def digits_only(cls, value: str) -> str:
+        value = value.strip()
+        if not re.fullmatch(r"\d{6}", value):
+            raise ValueError("Enter the 6-digit verification code.")
+        return value
+
+
+class OtpResendIn(BaseModel):
+    challenge: str = Field(min_length=16, max_length=128)
+
+
 EnquiryIn.model_rebuild()
 
 
@@ -505,6 +602,7 @@ class RateLimiter:
 
 enquiry_limiter = RateLimiter(limit=5, window_seconds=600)
 auth_limiter = RateLimiter(limit=10, window_seconds=300)
+otp_limiter = RateLimiter(limit=20, window_seconds=600)
 
 
 # ---------------------------------------------------------------------------
@@ -564,6 +662,257 @@ async def security_middleware(request: Request, call_next):
         "frame-ancestors 'none'",
     )
     return response
+
+
+# ---------------------------------------------------------------------------
+# OTP delivery
+# ---------------------------------------------------------------------------
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(value: datetime) -> str:
+    return value.isoformat(timespec="seconds")
+
+
+def _parse_iso(value: str) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _mask_destination(destination: str) -> str:
+    destination = destination.strip()
+    if "@" in destination:
+        local, _, domain = destination.partition("@")
+        shown = local[:1] + "***" if local else "***"
+        return f"{shown}@{domain}"
+    digits = re.sub(r"[^\d+]", "", destination)
+    if len(digits) > 7:
+        return f"{digits[:4]}***{digits[-3:]}"
+    return "your phone number"
+
+
+def _otp_digest(challenge_id: str, code: str) -> str:
+    return hmac.new(
+        SESSION_SECRET.encode("utf-8"),
+        f"{challenge_id}:{code}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _send_email_otp(destination: str, code: str, portal: str) -> None:
+    if not email_configured():
+        raise RuntimeError("Email delivery is not configured.")
+    destination = destination.replace("\r", "").replace("\n", "").strip()
+    minutes = max(1, OTP_TTL_SECONDS // 60)
+    message = EmailMessage()
+    message["Subject"] = "Your NorthStar verification code"
+    message["From"] = SMTP_FROM
+    message["To"] = destination
+    message.set_content(
+        (
+            f"Your NorthStar {portal} sign-in code is {code}.\n\n"
+            f"It expires in {minutes} minutes. If you did not try to sign in, "
+            "someone may know your password - change it and contact NorthStar.\n"
+        )
+    )
+    security = SMTP_SECURITY or ("ssl" if SMTP_PORT == 465 else "starttls")
+    if security == "ssl":
+        smtp = smtplib.SMTP_SSL(
+            SMTP_HOST,
+            SMTP_PORT,
+            timeout=15,
+            context=ssl.create_default_context(),
+        )
+    else:
+        smtp = smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15)
+        smtp.ehlo()
+        if security != "none":
+            smtp.starttls(context=ssl.create_default_context())
+            smtp.ehlo()
+    try:
+        if SMTP_USER:
+            smtp.login(SMTP_USER, SMTP_PASSWORD)
+        smtp.send_message(message)
+    finally:
+        try:
+            smtp.quit()
+        except Exception:
+            pass
+
+
+def _send_sms_otp(destination: str, code: str, portal: str) -> None:
+    if not sms_configured():
+        raise RuntimeError("SMS delivery is not configured.")
+    to = re.sub(r"[^\d+]", "", destination)
+    if to.startswith("00"):
+        to = "+" + to[2:]
+    elif not to.startswith("+"):
+        to = "+" + to
+    minutes = max(1, OTP_TTL_SECONDS // 60)
+    body = (
+        f"NorthStar {portal} sign-in code: {code}. "
+        f"Expires in {minutes} minutes."
+    )
+
+    # Prefer Africa's Talking for Kenyan numbers, then fall back to Twilio.
+    if AFRICASTALKING_USERNAME and AFRICASTALKING_API_KEY:
+        payload = {
+            "username": AFRICASTALKING_USERNAME,
+            "to": to,
+            "message": body,
+        }
+        if AFRICASTALKING_FROM:
+            payload["from"] = AFRICASTALKING_FROM
+        request = UrlRequest(
+            "https://api.africastalking.com/version1/messaging",
+            data=urlencode(payload).encode("utf-8"),
+            method="POST",
+        )
+        request.add_header("apiKey", AFRICASTALKING_API_KEY)
+        request.add_header(
+            "Content-Type", "application/x-www-form-urlencoded"
+        )
+        request.add_header("Accept", "application/json")
+        try:
+            with urlopen(request, timeout=15) as response:
+                raw = response.read(2000).decode("utf-8", "replace")
+            parsed = json.loads(raw or "{}")
+            recipients = (
+                parsed.get("SMSMessageData", {}).get("Recipients") or []
+            )
+            if not recipients:
+                raise RuntimeError("Africa's Talking rejected the message.")
+            status = str(recipients[0].get("status", ""))
+            if status.lower() not in {"success", "sent", "queued"}:
+                raise RuntimeError(
+                    f"Africa's Talking returned status {status!r}."
+                )
+        except HTTPError as exc:
+            detail = exc.read(300).decode("utf-8", "replace")
+            print(f"[northstar] SMS delivery failed ({exc.code}): {detail}")
+            raise RuntimeError("SMS delivery failed.") from exc
+        except (URLError, ValueError) as exc:
+            print(f"[northstar] SMS delivery failed: {exc}")
+            raise RuntimeError("SMS delivery failed.") from exc
+        return
+
+    url = (
+        "https://api.twilio.com/2010-04-01/Accounts/"
+        f"{TWILIO_ACCOUNT_SID}/Messages.json"
+    )
+    data = urlencode(
+        {"To": to, "From": TWILIO_FROM_NUMBER, "Body": body}
+    ).encode("utf-8")
+    request = UrlRequest(url, data=data, method="POST")
+    token = base64.b64encode(
+        f"{TWILIO_ACCOUNT_SID}:{TWILIO_AUTH_TOKEN}".encode("utf-8")
+    ).decode("ascii")
+    request.add_header("Authorization", f"Basic {token}")
+    request.add_header("Content-Type", "application/x-www-form-urlencoded")
+    try:
+        with urlopen(request, timeout=15) as response:
+            if response.status >= 300:
+                raise RuntimeError(f"SMS provider returned {response.status}.")
+    except HTTPError as exc:
+        detail = exc.read(300).decode("utf-8", "replace")
+        print(f"[northstar] SMS delivery failed ({exc.code}): {detail}")
+        raise RuntimeError("SMS delivery failed.") from exc
+    except URLError as exc:
+        print(f"[northstar] SMS delivery failed: {exc.reason}")
+        raise RuntimeError("SMS delivery failed.") from exc
+
+
+def _deliver_otp(
+    user: sqlite3.Row, code: str, portal: str
+) -> tuple[str, str]:
+    """Send the code to the best available channel, with SMS fallback."""
+    email = (user["email"] or "").strip()
+    phone = (user["phone"] or "").strip()
+    errors: list[str] = []
+
+    if email and email_configured():
+        try:
+            _send_email_otp(email, code, portal)
+            return "email", email
+        except Exception as exc:
+            errors.append(f"email: {exc}")
+            print(f"[northstar] Email OTP delivery failed: {exc}")
+
+    if phone and sms_configured():
+        try:
+            _send_sms_otp(phone, code, portal)
+            return "sms", phone
+        except Exception as exc:
+            errors.append(f"sms: {exc}")
+            print(f"[northstar] SMS OTP delivery failed: {exc}")
+
+    if not errors:
+        if not email and not phone:
+            reason = "the account has no email address or phone number"
+        elif not email_configured() and not sms_configured():
+            reason = "no email or SMS provider is configured"
+        else:
+            reason = "no usable delivery channel for this account"
+        print(f"[northstar] OTP not sent: {reason}")
+    raise HTTPException(
+        status_code=503,
+        detail=(
+            "We could not send a verification code right now. "
+            "Please try again later or contact NorthStar support."
+        ),
+    )
+
+
+def _create_otp_challenge(
+    user: sqlite3.Row, portal: str
+) -> dict[str, str]:
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    challenge_id = secrets.token_urlsafe(32)
+    now = _utc_now()
+    expires = now + timedelta(seconds=OTP_TTL_SECONDS)
+    created_at = _iso(now)
+    expires_at = _iso(expires)
+
+    channel, destination = _deliver_otp(user, code, portal)
+    with connect() as conn:
+        conn.execute(
+            "DELETE FROM otp_challenges WHERE expires_at < ? OR consumed = 1",
+            (created_at,),
+        )
+        conn.execute(
+            """
+            INSERT INTO otp_challenges
+                (id, user_id, role, code_hash, channel, destination,
+                 attempts, consumed, created_at, expires_at)
+            VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+            """,
+            (
+                challenge_id,
+                user["id"],
+                user["role"],
+                _otp_digest(challenge_id, code),
+                channel,
+                destination,
+                created_at,
+                expires_at,
+            ),
+        )
+    return {
+        "challenge": challenge_id,
+        "channel": channel,
+        "destination": _mask_destination(destination),
+        "message": (
+            f"We sent a 6-digit code to {_mask_destination(destination)}."
+        ),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -646,19 +995,30 @@ def _register_account(
         )
         user_id = cursor.lastrowid
 
+    user_payload = {
+        "id": user_id,
+        "email": payload.email,
+        "phone": payload.phone,
+        "role": role,
+    }
+
+    # When login codes are active, registration does not create a session:
+    # the new account holder signs in normally and verifies the code.
+    if OTP_ACTIVE:
+        return JSONResponse(
+            status_code=201,
+            content={
+                "ok": True,
+                "login_required": True,
+                "user": user_payload,
+            },
+        )
+
     token = make_session_token(user_id, role)
     max_age = SESSION_MAX_AGE if payload.remember else None
     response = JSONResponse(
         status_code=201,
-        content={
-            "ok": True,
-            "user": {
-                "id": user_id,
-                "email": payload.email,
-                "phone": payload.phone,
-                "role": role,
-            },
-        },
+        content={"ok": True, "user": user_payload},
     )
     response.set_cookie(
         SESSION_COOKIE,
@@ -726,6 +1086,24 @@ def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONRespo
             )
         raise HTTPException(status_code=403, detail=detail)
 
+    # When a delivery provider is configured, the password alone is not
+    # enough: the account holder must also prove control of the registered
+    # email address or phone number with a one-time code.
+    if OTP_ACTIVE:
+        challenge = _create_otp_challenge(row, portal)
+        return JSONResponse(
+            status_code=200,
+            content={
+                "ok": True,
+                "otp_required": True,
+                "challenge": challenge["challenge"],
+                "channel": challenge["channel"],
+                "destination": challenge["destination"],
+                "message": challenge["message"],
+                "remember": payload.remember,
+            },
+        )
+
     with connect() as conn:
         conn.execute(
             "UPDATE users SET last_login = ? WHERE id = ?",
@@ -766,6 +1144,166 @@ def login(payload: LoginIn, request: Request):
 @app.post("/api/auth/employee/login")
 def employee_login(payload: LoginIn, request: Request):
     return _login_account(payload, request, "employee")
+
+
+@app.post("/api/auth/otp/verify")
+def otp_verify(payload: OtpVerifyIn, request: Request):
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+    client_ip = get_client_ip(request)
+    if not otp_limiter.allow(client_ip):
+        raise HTTPException(status_code=429, detail="Too many requests.")
+    if not OTP_ACTIVE:
+        raise HTTPException(
+            status_code=400, detail="Login codes are not enabled."
+        )
+
+    now = _utc_now()
+    with connect() as conn:
+        challenge = conn.execute(
+            "SELECT * FROM otp_challenges WHERE id = ?", (payload.challenge,)
+        ).fetchone()
+    if not challenge or challenge["consumed"]:
+        raise HTTPException(
+            status_code=401,
+            detail="That code has expired. Please sign in again.",
+        )
+    expires = _parse_iso(challenge["expires_at"])
+    if not expires or expires <= now:
+        raise HTTPException(
+            status_code=401,
+            detail="That code has expired. Please sign in again.",
+        )
+    if challenge["attempts"] >= OTP_MAX_ATTEMPTS:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many incorrect codes. Please sign in again.",
+        )
+    if not hmac.compare_digest(
+        challenge["code_hash"], _otp_digest(challenge["id"], payload.code)
+    ):
+        # Commit the failed attempt in its own transaction so the limit
+        # cannot be bypassed by the exception that follows.
+        with connect() as conn:
+            conn.execute(
+                "UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = ?",
+                (challenge["id"],),
+            )
+        remaining = OTP_MAX_ATTEMPTS - (challenge["attempts"] + 1)
+        detail = "That code is not correct."
+        if remaining <= 0:
+            detail = "Too many incorrect codes. Please sign in again."
+        raise HTTPException(status_code=401, detail=detail)
+
+    with connect() as conn:
+        claimed = conn.execute(
+            "UPDATE otp_challenges SET consumed = 1 "
+            "WHERE id = ? AND consumed = 0",
+            (challenge["id"],),
+        ).rowcount
+        if claimed != 1:
+            raise HTTPException(
+                status_code=401,
+                detail="That code has expired. Please sign in again.",
+            )
+        user = conn.execute(
+            "SELECT * FROM users WHERE id = ? AND is_active = 1",
+            (challenge["user_id"],),
+        ).fetchone()
+        if not user:
+            raise HTTPException(
+                status_code=401, detail="Invalid credentials."
+            )
+        conn.execute(
+            "UPDATE users SET last_login = ? WHERE id = ?",
+            (_iso(now), user["id"]),
+        )
+
+    token = make_session_token(user["id"], user["role"])
+    max_age = SESSION_MAX_AGE if payload.remember else None
+    response = JSONResponse(
+        status_code=200,
+        content={
+            "ok": True,
+            "user": {
+                "id": user["id"],
+                "email": user["email"],
+                "phone": user["phone"],
+                "role": user["role"],
+            },
+        },
+    )
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=max_age,
+        httponly=True,
+        secure=IS_PRODUCTION,
+        samesite="lax",
+        path="/",
+    )
+    return response
+
+
+@app.post("/api/auth/otp/resend")
+def otp_resend(payload: OtpResendIn, request: Request):
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+    client_ip = get_client_ip(request)
+    if not otp_limiter.allow(client_ip):
+        raise HTTPException(status_code=429, detail="Too many requests.")
+    if not OTP_ACTIVE:
+        raise HTTPException(
+            status_code=400, detail="Login codes are not enabled."
+        )
+
+    now = _utc_now()
+    with connect() as conn:
+        challenge = conn.execute(
+            "SELECT * FROM otp_challenges WHERE id = ?", (payload.challenge,)
+        ).fetchone()
+        if not challenge or challenge["consumed"]:
+            raise HTTPException(
+                status_code=401, detail="Please sign in again."
+            )
+        expires = _parse_iso(challenge["expires_at"])
+        if not expires or expires <= now:
+            raise HTTPException(
+                status_code=401, detail="Please sign in again."
+            )
+        created = _parse_iso(challenge["created_at"])
+        if created:
+            elapsed = (now - created).total_seconds()
+            if elapsed < OTP_RESEND_SECONDS:
+                wait = int(OTP_RESEND_SECONDS - elapsed) + 1
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Please wait {wait} seconds before requesting a new code.",
+                )
+        user = conn.execute(
+            "SELECT * FROM users WHERE id = ? AND is_active = 1",
+            (challenge["user_id"],),
+        ).fetchone()
+        if not user:
+            raise HTTPException(
+                status_code=401, detail="Invalid credentials."
+            )
+
+    # Send first, then retire the previous code so a delivery failure does
+    # not leave the account holder with no usable challenge.
+    fresh = _create_otp_challenge(user, user["role"])
+    with connect() as conn:
+        conn.execute(
+            "UPDATE otp_challenges SET consumed = 1 WHERE id = ?",
+            (challenge["id"],),
+        )
+    return {
+        "ok": True,
+        "challenge": fresh["challenge"],
+        "channel": fresh["channel"],
+        "destination": fresh["destination"],
+        "message": fresh["message"],
+    }
 
 
 @app.post("/api/auth/logout")

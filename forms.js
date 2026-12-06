@@ -3,6 +3,9 @@
   "use strict";
 
   var NS = window.NorthStarAuth;
+  var OTP_VERIFY = "/api/auth/otp/verify";
+  var OTP_RESEND = "/api/auth/otp/resend";
+  var RESEND_SECONDS = 60;
 
   function formEndpoint(form, portal, action) {
     if (form && form.dataset.endpoint) return form.dataset.endpoint;
@@ -14,6 +17,28 @@
     return (form && form.dataset.portal) || "customer";
   }
 
+  function loginPath(portal) {
+    return portal === "employee" ? "/employee/login" : "/login";
+  }
+
+  function dashboardPath(role, fallback) {
+    return "/dashboard/" + (role || fallback || "customer");
+  }
+
+  function safeNext(value, fallback) {
+    if (value && value.charAt(0) === "/" && value.charAt(1) !== "/") {
+      return value;
+    }
+    return fallback;
+  }
+
+  function nextFromQuery(fallback) {
+    return safeNext(
+      new URLSearchParams(window.location.search).get("next"),
+      fallback
+    );
+  }
+
   var loginForm = document.getElementById("login-form");
   var registerForm = document.getElementById("register-form");
 
@@ -21,18 +46,108 @@
     var loginBtn = document.getElementById("login-btn");
     var loginPortal = formPortal(loginForm);
     var loginEndpoint = formEndpoint(loginForm, loginPortal, "login");
+    var loginStep = document.getElementById("login-step");
+    var otpStep = document.getElementById("otp-step");
+    var otpCode = document.getElementById("otp-code");
+    var otpMessage = document.getElementById("otp-message");
+    var otpVerifyBtn = document.getElementById("otp-verify-btn");
+    var otpResendBtn = document.getElementById("otp-resend-btn");
+    var otpBackBtn = document.getElementById("otp-back-btn");
+    var challenge = null;
+    var resendTimer = null;
 
-    loginForm.addEventListener("submit", async function (event) {
-      event.preventDefault();
-      NS.clearFormStatus("login");
-      NS.setBtnBusy(loginBtn, true);
+    function startResendCooldown(seconds) {
+      if (!otpResendBtn) return;
+      clearInterval(resendTimer);
+      var remaining = seconds;
+      otpResendBtn.disabled = true;
+      otpResendBtn.textContent = "Resend code in " + remaining + "s";
+      resendTimer = setInterval(function () {
+        remaining -= 1;
+        if (remaining <= 0) {
+          clearInterval(resendTimer);
+          otpResendBtn.disabled = false;
+          otpResendBtn.textContent = "Resend code";
+          return;
+        }
+        otpResendBtn.textContent = "Resend code in " + remaining + "s";
+      }, 1000);
+    }
 
-      var cc = document.getElementById("login-cc").value;
-      var identifierRaw = document.getElementById("login-identifier").value.trim();
-      var identifier = identifierRaw;
-      if (identifierRaw && identifierRaw.indexOf("@") === -1 && !identifierRaw.startsWith("+")) {
-        identifier = cc + identifierRaw.replace(/^\+/, "");
+    function showOtpStep(data) {
+      challenge = data.challenge;
+      if (otpMessage) {
+        otpMessage.textContent =
+          data.message ||
+          "We sent a 6-digit code to the contact address on your account.";
       }
+      if (loginStep) loginStep.hidden = true;
+      if (otpStep) otpStep.hidden = false;
+      NS.clearFormStatus("login");
+      if (otpCode) {
+        otpCode.value = "";
+        otpCode.focus();
+      }
+      startResendCooldown(RESEND_SECONDS);
+    }
+
+    function resetLoginStep() {
+      challenge = null;
+      clearInterval(resendTimer);
+      if (otpStep) otpStep.hidden = true;
+      if (loginStep) loginStep.hidden = false;
+      NS.clearFormStatus("login");
+      if (otpResendBtn) {
+        otpResendBtn.disabled = false;
+        otpResendBtn.textContent = "Resend code";
+      }
+      if (otpCode) otpCode.value = "";
+    }
+
+    async function passwordLogin() {
+      NS.clearFormStatus("login");
+
+      var ccField = document.getElementById("login-cc");
+      var identifierRaw = document
+        .getElementById("login-identifier")
+        .value.trim();
+      var passwordField = document.getElementById("login-password");
+      var rememberField = document.getElementById("login-remember");
+
+      if (!identifierRaw) {
+        NS.showFormStatus(
+          "login",
+          "Enter your email address or phone number.",
+          "error"
+        );
+        return;
+      }
+      if (
+        identifierRaw.indexOf("@") === -1 &&
+        identifierRaw.replace(/\D/g, "").length < 6
+      ) {
+        NS.showFormStatus(
+          "login",
+          "Enter a valid email address or phone number.",
+          "error"
+        );
+        return;
+      }
+      if (!passwordField.value) {
+        NS.showFormStatus("login", "Enter your password.", "error");
+        return;
+      }
+
+      var identifier = identifierRaw;
+      if (
+        identifierRaw.indexOf("@") === -1 &&
+        !identifierRaw.startsWith("+")
+      ) {
+        identifier = (ccField ? ccField.value : "") +
+          identifierRaw.replace(/^\+/, "");
+      }
+
+      NS.setBtnBusy(loginBtn, true);
 
       try {
         var res = await fetch(loginEndpoint, {
@@ -40,33 +155,165 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             identifier: identifier,
-            password: document.getElementById("login-password").value,
-            remember: document.getElementById("login-remember").checked,
+            password: passwordField.value,
+            remember: rememberField ? rememberField.checked : false,
           }),
         });
         var json = await res.json();
-        if (res.ok) {
-          NS.showFormStatus("login", "Signed in. Redirecting&hellip;", "ok");
-          var next = new URLSearchParams(window.location.search).get("next") || "/dashboard/" + (json.user && json.user.role || loginPortal);
-          setTimeout(function () { window.location.href = next; }, 600);
+        if (res.ok && json.otp_required) {
+          showOtpStep(json);
+        } else if (res.ok) {
+          NS.showFormStatus(
+            "login",
+            "Signed in. Redirecting...",
+            "ok"
+          );
+          var target = nextFromQuery(
+            dashboardPath(json.user && json.user.role, loginPortal)
+          );
+          setTimeout(function () {
+            window.location.href = target;
+          }, 500);
         } else {
-          NS.showFormStatus("login", NS.errorText(json, "Sign in failed."), "error");
+          NS.showFormStatus(
+            "login",
+            NS.errorText(json, "Sign in failed."),
+            "error"
+          );
         }
       } catch (_) {
         NS.showFormStatus("login", "Unable to reach the server.", "error");
       } finally {
         NS.setBtnBusy(loginBtn, false);
       }
+    }
+
+    async function verifyOtp() {
+      NS.clearFormStatus("login");
+      var code = (otpCode ? otpCode.value : "").replace(/\s+/g, "");
+      if (!/^\d{6}$/.test(code)) {
+        NS.showFormStatus(
+          "login",
+          "Enter the 6-digit verification code.",
+          "error"
+        );
+        return;
+      }
+
+      var rememberField = document.getElementById("login-remember");
+      NS.setBtnBusy(otpVerifyBtn, true);
+
+      try {
+        var res = await fetch(OTP_VERIFY, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            challenge: challenge,
+            code: code,
+            remember: rememberField ? rememberField.checked : false,
+          }),
+        });
+        var json = await res.json();
+        if (res.ok) {
+          challenge = null;
+          NS.showFormStatus(
+            "login",
+            "Verified. Redirecting...",
+            "ok"
+          );
+          var target = nextFromQuery(
+            dashboardPath(json.user && json.user.role, loginPortal)
+          );
+          setTimeout(function () {
+            window.location.href = target;
+          }, 500);
+        } else {
+          NS.showFormStatus(
+            "login",
+            NS.errorText(json, "Verification failed."),
+            "error"
+          );
+        }
+      } catch (_) {
+        NS.showFormStatus("login", "Unable to reach the server.", "error");
+      } finally {
+        NS.setBtnBusy(otpVerifyBtn, false);
+      }
+    }
+
+    loginForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (challenge) {
+        verifyOtp();
+      } else {
+        passwordLogin();
+      }
     });
+
+    if (otpResendBtn) {
+      otpResendBtn.addEventListener("click", async function () {
+        if (!challenge) {
+          resetLoginStep();
+          return;
+        }
+        NS.clearFormStatus("login");
+        otpResendBtn.disabled = true;
+        try {
+          var res = await fetch(OTP_RESEND, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ challenge: challenge }),
+          });
+          var json = await res.json();
+          if (res.ok) {
+            challenge = json.challenge;
+            if (otpMessage) {
+              otpMessage.textContent =
+                json.message || "A new code is on its way.";
+            }
+            if (otpCode) {
+              otpCode.value = "";
+              otpCode.focus();
+            }
+            NS.showFormStatus("login", "A new code was sent.", "ok");
+            startResendCooldown(RESEND_SECONDS);
+          } else {
+            NS.showFormStatus(
+              "login",
+              NS.errorText(json, "Could not resend the code."),
+              "error"
+            );
+            var match = String(json.detail || "").match(/(\d+)\s*second/i);
+            startResendCooldown(match ? parseInt(match[1], 10) : 30);
+          }
+        } catch (_) {
+          NS.showFormStatus(
+            "login",
+            "Unable to reach the server.",
+            "error"
+          );
+          otpResendBtn.disabled = false;
+        }
+      });
+    }
+
+    if (otpBackBtn) {
+      otpBackBtn.addEventListener("click", function () {
+        resetLoginStep();
+        var identifier = document.getElementById("login-identifier");
+        if (identifier) identifier.focus();
+      });
+    }
   }
 
   if (registerForm) {
     var registerBtn = document.getElementById("register-btn");
     var registerPortal = formPortal(registerForm);
     var registerEndpoint = formEndpoint(registerForm, registerPortal, "register");
-    var registerLoginEndpoint = formEndpoint(registerForm, registerPortal, "login");
     var roleSelect = document.getElementById("register-role");
-    var employeeCodeField = document.getElementById("register-employee-code-field");
+    var employeeCodeField = document.getElementById(
+      "register-employee-code-field"
+    );
     var employeeCodeInput = document.getElementById("register-employee-code");
 
     function syncEmployeeCode() {
@@ -87,10 +334,31 @@
       var email = document.getElementById("register-email").value.trim();
       var cc = document.getElementById("register-cc").value;
       var phoneRaw = document.getElementById("register-phone").value.trim();
-      var phone = phoneRaw ? (cc + phoneRaw.replace(/^\+/, "")) : null;
+      var phone = phoneRaw ? cc + phoneRaw.replace(/^\+/, "") : null;
+      var password = document.getElementById("register-password").value;
 
       if (!email && !phone) {
-        NS.showFormStatus("register", "Enter an email address or a phone number.", "error");
+        NS.showFormStatus(
+          "register",
+          "Enter an email address or a phone number.",
+          "error"
+        );
+        return;
+      }
+      if (!email && phoneRaw.replace(/\D/g, "").length < 6) {
+        NS.showFormStatus(
+          "register",
+          "Enter a valid phone number.",
+          "error"
+        );
+        return;
+      }
+      if (password.length < 6) {
+        NS.showFormStatus(
+          "register",
+          "Password must be at least 6 characters.",
+          "error"
+        );
         return;
       }
 
@@ -101,7 +369,7 @@
           email: email || null,
           phone: phone,
           country_code: phone ? cc : null,
-          password: document.getElementById("register-password").value,
+          password: password,
           role: registerPortal,
           terms: document.getElementById("register-terms").checked,
         };
@@ -116,26 +384,20 @@
         });
         var json = await res.json();
         if (res.ok) {
-          NS.showFormStatus("register", "Account created. Signing in&hellip;", "ok");
-          // Auto-login after registration
-          var loginRes = await fetch(registerLoginEndpoint, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              identifier: email || phone,
-              password: document.getElementById("register-password").value,
-              remember: false,
-            }),
-          });
-          if (loginRes.ok) {
-            setTimeout(function () {
-              window.location.href = "/dashboard/" + (json.user && json.user.role || registerPortal);
-            }, 600);
-          } else {
-            NS.showFormStatus("register", "Account created. Please sign in.", "ok");
-          }
+          NS.showFormStatus(
+            "register",
+            "Account created. Redirecting to sign in...",
+            "ok"
+          );
+          setTimeout(function () {
+            window.location.href = loginPath(registerPortal);
+          }, 900);
         } else {
-          NS.showFormStatus("register", NS.errorText(json, "Registration failed."), "error");
+          NS.showFormStatus(
+            "register",
+            NS.errorText(json, "Registration failed."),
+            "error"
+          );
         }
       } catch (_) {
         NS.showFormStatus("register", "Unable to reach the server.", "error");
