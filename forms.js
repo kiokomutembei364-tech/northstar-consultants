@@ -320,7 +320,12 @@
       event.preventDefault();
       NS.clearFormStatus("register");
 
-      var username = document.getElementById("register-username").value.trim();
+      var usernameFieldId =
+        registerPortal === "employee"
+          ? "register-employee-username"
+          : "register-username";
+      var usernameInput = document.getElementById(usernameFieldId);
+      var username = ((usernameInput || document.getElementById("register-username")).value || "").trim();
       var email = document.getElementById("register-email").value.trim();
       var cc = document.getElementById("register-cc") ? document.getElementById("register-cc").value : "";
       var phoneRaw = document.getElementById("register-phone").value.trim();
