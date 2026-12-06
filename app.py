@@ -424,6 +424,19 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=128)
     remember: bool = False
 
+    @field_validator("identifier")
+    @classmethod
+    def must_be_email_or_phone(cls, value: str) -> str:
+        value = value.strip()
+        if "@" in value:
+            return value
+        digits = re.sub(r"[^\d]", "", value)
+        if len(digits) >= 6:
+            return value
+        raise ValueError(
+            "Enter the email address or phone number linked to your account."
+        )
+
 
 class StatusUpdate(BaseModel):
     status: Literal["new", "contacted", "closed"]
@@ -558,15 +571,22 @@ async def security_middleware(request: Request, call_next):
 # ---------------------------------------------------------------------------
 
 
-@app.post("/api/auth/register", status_code=status.HTTP_201_CREATED)
-def register(payload: RegisterIn, request: Request, response: Response):
+def _register_account(
+    payload: RegisterIn, request: Request, portal: str
+) -> JSONResponse:
     if not same_origin(request):
         raise HTTPException(status_code=403, detail="Origin not allowed.")
     client_ip = get_client_ip(request)
     if not auth_limiter.allow(client_ip):
         raise HTTPException(status_code=429, detail="Too many requests.")
-    
-    if payload.role == "employee":
+
+    if portal == "customer" and payload.role == "employee":
+        raise HTTPException(
+            status_code=400,
+            detail="Employee accounts must be created through the employee portal.",
+        )
+
+    if portal == "employee":
         supplied = (payload.employee_code or "").strip()
         if not EMPLOYEE_INVITE_CODE:
             raise HTTPException(
@@ -583,7 +603,9 @@ def register(payload: RegisterIn, request: Request, response: Response):
                 status_code=403,
                 detail="Invalid employee invite code.",
             )
-    
+
+    role = "employee" if portal == "employee" else "customer"
+
     with connect() as conn:
         existing_email = None
         existing_phone = None
@@ -618,13 +640,13 @@ def register(payload: RegisterIn, request: Request, response: Response):
                 payload.phone,
                 payload.country_code,
                 hash_password(payload.password),
-                payload.role,
+                role,
                 created_at,
             ),
         )
         user_id = cursor.lastrowid
 
-    token = make_session_token(user_id, payload.role)
+    token = make_session_token(user_id, role)
     max_age = SESSION_MAX_AGE if payload.remember else None
     response = JSONResponse(
         status_code=201,
@@ -634,7 +656,7 @@ def register(payload: RegisterIn, request: Request, response: Response):
                 "id": user_id,
                 "email": payload.email,
                 "phone": payload.phone,
-                "role": payload.role,
+                "role": role,
             },
         },
     )
@@ -650,14 +672,25 @@ def register(payload: RegisterIn, request: Request, response: Response):
     return response
 
 
-@app.post("/api/auth/login")
-def login(payload: LoginIn, request: Request):
+@app.post("/api/auth/register", status_code=status.HTTP_201_CREATED)
+def register_customer(payload: RegisterIn, request: Request):
+    return _register_account(payload, request, "customer")
+
+
+@app.post(
+    "/api/auth/employee/register", status_code=status.HTTP_201_CREATED
+)
+def register_employee(payload: RegisterIn, request: Request):
+    return _register_account(payload, request, "employee")
+
+
+def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONResponse:
     if not same_origin(request):
         raise HTTPException(status_code=403, detail="Origin not allowed.")
     client_ip = get_client_ip(request)
     if not auth_limiter.allow(client_ip):
         raise HTTPException(status_code=429, detail="Too many requests.")
-    
+
     identifier = payload.identifier.strip()
     with connect() as conn:
         row = None
@@ -678,11 +711,20 @@ def login(payload: LoginIn, request: Request):
                 ).fetchone()
 
     if not row or not row["is_active"]:
-        raise HTTPException(
-            status_code=401, detail="Invalid credentials."
-        )
+        raise HTTPException(status_code=401, detail="Invalid credentials.")
     if not verify_password(payload.password, row["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid credentials.")
+
+    if row["role"] != portal:
+        if portal == "customer":
+            detail = (
+                "This is an employee account. Please use the employee portal."
+            )
+        else:
+            detail = (
+                "This is a customer account. Please use the customer portal."
+            )
+        raise HTTPException(status_code=403, detail=detail)
 
     with connect() as conn:
         conn.execute(
@@ -714,6 +756,16 @@ def login(payload: LoginIn, request: Request):
         path="/",
     )
     return response
+
+
+@app.post("/api/auth/login")
+def login(payload: LoginIn, request: Request):
+    return _login_account(payload, request, "customer")
+
+
+@app.post("/api/auth/employee/login")
+def employee_login(payload: LoginIn, request: Request):
+    return _login_account(payload, request, "employee")
 
 
 @app.post("/api/auth/logout")
@@ -880,10 +932,39 @@ def auth_page(name: str) -> FileResponse:
     return FileResponse(PUBLIC_DIR / name, media_type="text/html")
 
 
-app.add_api_route("/login", lambda: auth_page("login.html"), methods=["GET"])
+def login_page(request: Request):
+    user = get_current_user(request)
+    if user:
+        return RedirectResponse(
+            url=f"/dashboard/{user['role']}", status_code=302
+        )
+    return auth_page("login.html")
+
+
+def employee_login_page(request: Request):
+    user = get_current_user(request)
+    if user:
+        return RedirectResponse(
+            url=f"/dashboard/{user['role']}", status_code=302
+        )
+    return auth_page("employee-login.html")
+
+
+app.add_api_route("/login", login_page, methods=["GET"])
+app.add_api_route("/employee/login", employee_login_page, methods=["GET"])
 app.add_api_route(
     "/register", lambda: auth_page("register.html"), methods=["GET"]
 )
+app.add_api_route(
+    "/employee/register",
+    lambda: auth_page("employee-register.html"),
+    methods=["GET"],
+)
+
+
+@app.get("/employee")
+def employee_entry():
+    return RedirectResponse(url="/employee/login", status_code=302)
 
 
 @app.get("/contact")
@@ -928,7 +1009,7 @@ def employee_dashboard(request: Request):
     user = get_current_user(request)
     if not user:
         return RedirectResponse(
-            url="/login?next=/dashboard/employee", status_code=302
+            url="/employee/login?next=/dashboard/employee", status_code=302
         )
     if user["role"] != "employee":
         return RedirectResponse(url="/dashboard/customer", status_code=302)
@@ -940,7 +1021,7 @@ def admin_portal(request: Request):
     """Staff admin view with filters and CSV export."""
     user = get_current_user(request)
     if not user:
-        return RedirectResponse(url="/login?next=/admin", status_code=302)
+        return RedirectResponse(url="/employee/login?next=/admin", status_code=302)
     if user["role"] != "employee":
         return RedirectResponse(url="/dashboard/customer", status_code=302)
     return auth_page("admin.html")
@@ -961,6 +1042,16 @@ def legacy_employee_dashboard():
 @app.get("/admin.html")
 def legacy_admin_dashboard():
     return RedirectResponse(url="/admin", status_code=302)
+
+
+@app.get("/employee-login.html")
+def legacy_employee_login():
+    return RedirectResponse(url="/employee/login", status_code=302)
+
+
+@app.get("/employee-register.html")
+def legacy_employee_register():
+    return RedirectResponse(url="/employee/register", status_code=302)
 
 
 app.mount(

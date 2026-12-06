@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Create account — NorthStar Procurement Consultants</title>
-<meta name="description" content="Register for the NorthStar customer or employee portal.">
+<title>Customer registration — NorthStar Procurement Consultants</title>
+<meta name="description" content="Create a NorthStar customer account to send and track enquiries.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -39,36 +39,25 @@
     <div class="container">
       <div class="split">
         <div class="split__content reveal">
-          <span class="eyebrow">Create account</span>
+          <span class="eyebrow">Customer registration</span>
           <h2>Join NorthStar</h2>
           <p>
-            Register as a customer to send enquiries and track their status, or as an
-            employee to manage enquiries on behalf of NorthStar.
+            Create a customer account to send enquiries, track their progress and
+            keep every conversation with NorthStar in one place.
+          </p>
+          <p class="form-note">
+            NorthStar employee? <a href="/employee/register">Activate your employee account &rarr;</a>
           </p>
         </div>
 
         <div class="reveal reveal--d1">
-          <form class="form-card" id="register-form" novalidate>
-            <h2 style="font-size: clamp(1.5rem, 2.6vw, 1.9rem); margin-bottom: 0.5rem;">Create your account</h2>
+          <form class="form-card" id="register-form" data-portal="customer" data-endpoint="/api/auth/register" novalidate>
+            <h2 style="font-size: clamp(1.5rem, 2.6vw, 1.9rem); margin-bottom: 0.5rem;">Create your customer account</h2>
             <p class="form-note mb-4" style="font-size: 0.9rem;">
               Sign in with email or phone number (any country). Password must be at least 6 characters.
             </p>
 
             <div class="form-grid">
-              <div class="field field--full">
-                <label for="register-role">I am registering as <span>*</span></label>
-                <select id="register-role" name="role" required>
-                  <option value="customer">Customer — send and track enquiries</option>
-                  <option value="employee">Employee — manage enquiries and clients</option>
-                </select>
-              </div>
-
-              <div class="field field--full" id="register-employee-code-field" hidden>
-                <label for="register-employee-code">Employee invite code <span>*</span></label>
-                <input id="register-employee-code" name="employee_code" type="text" autocomplete="off" placeholder="Issued by NorthStar management">
-                <p class="form-note" style="margin-top: 0.25rem;">Employee accounts are created by invitation only.</p>
-              </div>
-
               <div class="field field--full">
                 <label for="register-email">Email address <span>(optional)</span></label>
                 <input id="register-email" name="email" type="email" placeholder="you@example.com">
@@ -119,7 +108,10 @@
             </div>
 
             <p class="form-note mt-3" style="text-align: center;">
-              Already have an account? <a href="/login">Sign in &rarr;</a>
+              Already have a customer account? <a href="/login">Sign in &rarr;</a>
+            </p>
+            <p class="form-note" style="text-align: center;">
+              NorthStar employee? <a href="/employee/register">Employee registration &rarr;</a>
             </p>
 
             <div class="form-status" id="register-status" role="status" aria-live="polite"></div>

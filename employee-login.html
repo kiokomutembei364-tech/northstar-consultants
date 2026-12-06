@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Employee sign in — NorthStar Procurement Consultants</title>
+<meta name="description" content="Sign in to the NorthStar employee portal. Authorised staff only.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23b8862f' d='M12 1.5l2.4 8.1 8.1 2.4-8.1 2.4-2.4 8.1-2.4-8.1-8.1-2.4 8.1-2.4z'/%3E%3C/svg%3E">
+<script defer src="/boot.js"></script>
+<script defer src="/main.js"></script>
+<script defer src="/auth.js"></script>
+<script defer src="/forms.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="container site-header__inner">
+    <a class="brand" href="/" aria-label="NorthStar Procurement Consultants — home">
+      <svg class="brand__mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <circle class="ring" cx="20" cy="20" r="18" stroke="currentColor" stroke-width="1"/>
+        <path d="M20 4l3 13 13 3-13 3-3 13-3-13-13-3 13-3 3-13z" fill="currentColor"/>
+      </svg>
+      <span class="brand__text">
+        <span class="brand__name">NorthStar</span>
+        <span class="brand__tag">Procurement Consultants</span>
+      </span>
+    </a>
+    <a class="btn nav__cta" href="/">Back to site</a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="section section--tight">
+    <div class="container">
+      <div class="split">
+        <div class="split__content reveal">
+          <span class="eyebrow">Employee portal</span>
+          <h2>Staff access</h2>
+          <p>
+            This portal is for authorised NorthStar employees only. Sign in to manage
+            enquiries, update client engagements and access the admin register.
+          </p>
+          <p class="form-note">
+            Customer looking for your portal? <a href="/login">Customer sign in &rarr;</a>
+          </p>
+        </div>
+
+        <div class="reveal reveal--d1">
+          <form class="form-card" id="login-form" data-portal="employee" data-endpoint="/api/auth/employee/login" novalidate>
+            <h2 style="font-size: clamp(1.5rem, 2.6vw, 1.9rem); margin-bottom: 0.5rem;">Employee sign in</h2>
+            <p class="form-note mb-4" style="font-size: 0.9rem;">
+              Enter your employee email address or phone number and password.
+            </p>
+
+            <div class="form-grid">
+              <div class="field field--full">
+                <label for="login-identifier">Email address or phone number <span>*</span></label>
+                <div class="input-wrap" style="position: relative;">
+                  <select id="login-cc" style="position: absolute; left: 0; top: 0; bottom: 0; width: 90px; border-radius: 10px 0 0 10px; border-right: 0; padding: 0.8rem 0.6rem; font: inherit; font-size: 0.9375rem; appearance: none; background: var(--paper);">
+                    <option value="+1">+1 USA &amp; Canada</option>
+                    <option value="+254">+254 Kenya</option>
+                    <option value="+44">+44 UK</option>
+                    <option value="+27">+27 South Africa</option>
+                    <option value="+91">+91 India</option>
+                    <option value="+61">+61 Australia</option>
+                    <option value="+81">+81 Japan</option>
+                    <option value="+49">+49 Germany</option>
+                    <option value="+33">+33 France</option>
+                    <option value="+86">+86 China</option>
+                    <option value="+55">+55 Brazil</option>
+                    <option value="+234">+234 Nigeria</option>
+                    <option value="+20">+20 Egypt</option>
+                    <option value="+52">+52 Mexico</option>
+                    <option value="+971">+971 UAE</option>
+                    <option value="+1">+1 Other</option>
+                  </select>
+                  <input id="login-identifier" name="identifier" type="text" placeholder="Enter number or email" required style="width: 100%; padding-left: 100px;">
+                </div>
+                <p class="form-note" style="margin-top: 0.25rem;">Use the country selector if signing in with a phone number.</p>
+              </div>
+
+              <div class="field field--full">
+                <label for="login-password">Password <span>*</span></label>
+                <input id="login-password" name="password" type="password" required minlength="6">
+                <p class="form-note" style="margin-top: 0.25rem;">At least 6 characters.</p>
+              </div>
+
+              <div class="field field--full">
+                <label class="consent">
+                  <input id="login-remember" type="checkbox">
+                  Keep me signed in
+                </label>
+              </div>
+            </div>
+
+            <div class="mt-3">
+              <button class="btn btn--block" id="login-btn" type="submit">Sign in to employee portal</button>
+            </div>
+
+            <p class="form-note mt-3" style="text-align: center;">
+              New employee? <a href="/employee/register">Activate your account &rarr;</a>
+            </p>
+
+            <div class="form-status" id="login-status" role="status" aria-live="polite"></div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-bottom" style="border-top: 0; padding-top: 1rem; justify-content: center;">
+      <p style="font-size: 0.8125rem; color: var(--muted); margin: 0;">
+        &copy; <span data-year>2026</span> NorthStar Procurement Consultants.
+      </p>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
