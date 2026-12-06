@@ -55,34 +55,14 @@
             <div id="login-step">
             <h2 style="font-size: clamp(1.5rem, 2.6vw, 1.9rem); margin-bottom: 0.5rem;">Employee sign in</h2>
             <p class="form-note mb-4" style="font-size: 0.9rem;">
-              Enter your employee email address or phone number and password.
+              Enter your employee username and password. Password must be at least 6 characters.
             </p>
 
             <div class="form-grid">
               <div class="field field--full">
-                <label for="login-identifier">Email address or phone number <span>*</span></label>
-                <div class="input-wrap" style="position: relative;">
-                  <select id="login-cc" style="position: absolute; left: 0; top: 0; bottom: 0; width: 90px; border-radius: 10px 0 0 10px; border-right: 0; padding: 0.8rem 0.6rem; font: inherit; font-size: 0.9375rem; appearance: none; background: var(--paper);">
-                    <option value="+1">+1 USA &amp; Canada</option>
-                    <option value="+254">+254 Kenya</option>
-                    <option value="+44">+44 UK</option>
-                    <option value="+27">+27 South Africa</option>
-                    <option value="+91">+91 India</option>
-                    <option value="+61">+61 Australia</option>
-                    <option value="+81">+81 Japan</option>
-                    <option value="+49">+49 Germany</option>
-                    <option value="+33">+33 France</option>
-                    <option value="+86">+86 China</option>
-                    <option value="+55">+55 Brazil</option>
-                    <option value="+234">+234 Nigeria</option>
-                    <option value="+20">+20 Egypt</option>
-                    <option value="+52">+52 Mexico</option>
-                    <option value="+971">+971 UAE</option>
-                    <option value="+1">+1 Other</option>
-                  </select>
-                  <input id="login-identifier" name="identifier" type="text" placeholder="Enter number or email" required style="width: 100%; padding-left: 100px;">
-                </div>
-                <p class="form-note" style="margin-top: 0.25rem;">Use the country selector if signing in with a phone number.</p>
+                <label for="login-identifier">Username <span>*</span></label>
+                <input id="login-identifier" name="identifier" type="text" autocomplete="username" placeholder="Enter your username" required>
+                <p class="form-note" style="margin-top: 0.25rem;">Use the username you created. Existing accounts can still use their email or phone number.</p>
               </div>
 
               <div class="field field--full">

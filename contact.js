@@ -72,10 +72,10 @@
         var first = body.detail[0];
         showStatus("Please check the form: " + (first && first.msg ? first.msg : "some fields are invalid."), "error");
       } else {
-        showStatus(body.detail || "Something went wrong. Please email hello@northstarprocurement.co.ke instead.", "error");
+        showStatus(body.detail || "Something went wrong. Please email northstarconsultantske@gmail.com instead.", "error");
       }
     } catch (_) {
-      showStatus("We could not reach the server. Please check your connection or email hello@northstarprocurement.co.ke.", "error");
+      showStatus("We could not reach the server. Please check your connection or email northstarconsultantske@gmail.com.", "error");
     } finally {
       setBusy(false);
     }

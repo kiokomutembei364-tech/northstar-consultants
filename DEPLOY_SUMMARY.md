@@ -1,0 +1,133 @@
+# NorthStar — final deployment summary
+
+Live site: https://northstar-consultants.onrender.com
+GitHub: https://github.com/kiokomutembei364-tech/northstar-consultants
+Render service: `srv-dc9k2rfavr4c73d2ijug`
+
+## Final commits
+
+| Commit | Change |
+|---|---|
+| `0508c55` | Restore Pydantic request models for register/login |
+| `bf3502c` | Fix `payload.get()` registration 500; block source/DB/config exposure; security headers; session secret persistence; origin checks; rate-limiter pruning |
+| `b27464b` | Add `/admin` portal; friendly `/contact`, `/about`, `/services`, `/privacy`, `/terms` routes; guard dashboard HTML URLs |
+| `3f06308` | Add required consent checkbox to consultation form |
+| `a3cd843` | Load `contact.js` so the form POSTs instead of doing a native GET |
+| `6ccfb56` | Fix consultation success/error message element ID |
+| `f083834` | Rate limit by real client IP from `X-Forwarded-For` (not the shared Render proxy IP) |
+| `cb5ff46` | Fix blank sign-in/register pages by loading `main.js` (reveal cards were stuck at `opacity: 0`) |
+| `509a2ee` | Split customer and employee portals into separate pages and endpoints |
+| `d9bcce9` | Add two-step login codes (email/SMS OTP), role-locked portals, code resend/expiry/attempt limits |
+| `1186b43` | Make Terms and Conditions and Privacy Policy links explicit on all auth pages |
+
+## Separate portals
+
+| Portal | Sign in | Register |
+|---|---|---|
+| Customer | `/login` | `/register` |
+| Employee | `/employee/login` | `/employee/register` (invite code required) |
+
+Each portal rejects the other role with a clear 403 message rather than
+silently signing the person into the wrong dashboard. Anonymous visits to
+`/dashboard/employee` and `/admin` redirect to `/employee/login`.
+
+## Two-step login (OTP)
+
+When a delivery provider is configured and `OTP_ENABLED=true`, sign-in is:
+
+1. Email/phone + password.
+2. A 6-digit code sent to the registered email address, falling back to SMS.
+3. Code verification creates the session cookie.
+
+Controls: 10-minute expiry, single use, 5 attempts per code, 60-second resend
+cooldown, per-IP rate limits, HMAC-hashed codes (plaintext codes are never
+stored), and destination masking in responses. Registration while OTP is
+active does not create a session; the person signs in normally.
+
+If `OTP_ENABLED` is on but no provider is configured, the app logs a warning
+and keeps password-only login so users are not locked out.
+
+### Provider environment variables
+
+Email (SMTP):
+
+| Key | Example |
+|---|---|
+| `OTP_ENABLED` | `true` |
+| `SMTP_HOST` | `smtp.gmail.com` / `smtp-relay.brevo.com` |
+| `SMTP_PORT` | `587` |
+| `SMTP_USER` | mailbox login |
+| `SMTP_PASSWORD` | app password / SMTP key |
+| `SMTP_FROM` | `NorthStar <hello@yourdomain>` |
+
+SMS (Africa's Talking preferred for Kenya, or Twilio):
+
+| Key | Notes |
+|---|---|
+| `AFRICASTALKING_USERNAME` | `sandbox` or live app username |
+| `AFRICASTALKING_API_KEY` | API key |
+| `AFRICASTALKING_FROM` | optional sender ID / shortcode |
+| `TWILIO_ACCOUNT_SID` | alternative to Africa's Talking |
+| `TWILIO_AUTH_TOKEN` | |
+| `TWILIO_FROM_NUMBER` | E.164 sender number |
+
+Customer accounts with an email address use email first; phone-only accounts
+use SMS. If email delivery fails, the app falls back to SMS when configured.
+
+## What works (verified live)
+
+- Customer registration, sign-in, sign-out
+- Customer portal: enquiry table, counts, status badges, live 3D engagement orbit
+- Consultation booking form: validation, consent, success message, enquiry stored
+- Employee registration (invite-gated), sign-in through the employee portal
+- Employee portal: all enquiries, status updates reflected immediately to customers
+- Admin portal at `/admin`: full register, filters, status updates, CSV export
+- Public pages: `/`, `/about`, `/services`, `/contact`, `/privacy`, `/terms`
+- Separate customer and employee portal pages, each rejecting the wrong role
+- Username-based sign-in with unique usernames; legacy email/phone fallback remains
+- Public contact email updated to `northstarconsultantske@gmail.com`
+- Customer-facing pages no longer surface employee portal links
+- Consent checkbox rows are clickable and submit stays disabled until accepted
+- Two-step sign-in flow (password → 6-digit code) with resend and lockout
+- Security: `/app.py`, `/data/northstar.db`, dotfiles, configs, docs all return 404;
+  HSTS, CSP, nosniff, frame-deny; HttpOnly+Secure+SameSite cookies;
+  cross-origin auth attempts return 403; per-client rate limiting
+
+## Verification results
+
+- Offline FastAPI suite: **83/83 passed** (includes portal separation, username
+  sign-in, OTP challenge/verify/resend/expiry/attempt-limit, delivery fallback,
+  Terms/Privacy links, username fields, and consent wiring)
+- Live API/security suite: **31/31 passed**
+- Live security hardening suite: **24/24 passed**
+- Browser E2E: customer register/login, 3D orbit, consultation POST,
+  employee login/status update, admin filters + CSV download, customer sees update
+- Browser OTP E2E (local server with fake sender): password step → code panel →
+  wrong-code error → correct code → customer dashboard; employee portal +
+  resend → employee dashboard → admin portal
+- Live deployment `d9bcce9` verified: both portal pages load the code panel,
+  customer registration/sign-in work with OTP dormant, OTP endpoint rejects
+  requests while disabled, employee registration shows the invite field
+
+## Important limitation: data persistence
+
+The Render service is on the **free plan**, which has an ephemeral filesystem.
+The SQLite database (`data/northstar.db`) is wiped on every deploy or restart.
+Accounts and enquiries survive while the instance is running, but not redeploys.
+
+To make data permanent, either:
+
+1. Upgrade the Render service to a paid instance and attach a persistent disk,
+   then set `DATA_DIR` to the disk mount path (e.g. `/var/data`), or
+2. Move storage to an external managed Postgres/Supabase/Neon database.
+
+## Notes
+
+- OTP is **disabled by decision**: the business chose password-only sign-in.
+  Do not set `OTP_ENABLED=true` unless that decision is explicitly reversed.
+  While disabled, `/api/auth/otp/verify` returns 400 and login issues the
+  session directly after the password check, so no code is ever requested.
+- `EMPLOYEE_INVITE_CODE` is generated in Render and currently accepted at
+  registration; rotate it in Render environment variables if it has been shared.
+- Test accounts created during acceptance testing remain until the next restart
+  (they are wiped with the ephemeral database).

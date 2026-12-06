@@ -107,7 +107,6 @@
     async function passwordLogin() {
       NS.clearFormStatus("login");
 
-      var ccField = document.getElementById("login-cc");
       var identifierRaw = document
         .getElementById("login-identifier")
         .value.trim();
@@ -117,18 +116,15 @@
       if (!identifierRaw) {
         NS.showFormStatus(
           "login",
-          "Enter your email address or phone number.",
+          "Enter your username.",
           "error"
         );
         return;
       }
-      if (
-        identifierRaw.indexOf("@") === -1 &&
-        identifierRaw.replace(/\D/g, "").length < 6
-      ) {
+      if (identifierRaw.length < 3) {
         NS.showFormStatus(
           "login",
-          "Enter a valid email address or phone number.",
+          "Enter your username.",
           "error"
         );
         return;
@@ -139,13 +135,6 @@
       }
 
       var identifier = identifierRaw;
-      if (
-        identifierRaw.indexOf("@") === -1 &&
-        !identifierRaw.startsWith("+")
-      ) {
-        identifier = (ccField ? ccField.value : "") +
-          identifierRaw.replace(/^\+/, "");
-      }
 
       NS.setBtnBusy(loginBtn, true);
 
@@ -331,24 +320,17 @@
       event.preventDefault();
       NS.clearFormStatus("register");
 
+      var username = document.getElementById("register-username").value.trim();
       var email = document.getElementById("register-email").value.trim();
-      var cc = document.getElementById("register-cc").value;
+      var cc = document.getElementById("register-cc") ? document.getElementById("register-cc").value : "";
       var phoneRaw = document.getElementById("register-phone").value.trim();
       var phone = phoneRaw ? cc + phoneRaw.replace(/^\+/, "") : null;
       var password = document.getElementById("register-password").value;
 
-      if (!email && !phone) {
+      if (!username) {
         NS.showFormStatus(
           "register",
-          "Enter an email address or a phone number.",
-          "error"
-        );
-        return;
-      }
-      if (!email && phoneRaw.replace(/\D/g, "").length < 6) {
-        NS.showFormStatus(
-          "register",
-          "Enter a valid phone number.",
+          "Choose a username of 3–30 characters.",
           "error"
         );
         return;
@@ -366,6 +348,7 @@
 
       try {
         var payload = {
+          username: username,
           email: email || null,
           phone: phone,
           country_code: phone ? cc : null,

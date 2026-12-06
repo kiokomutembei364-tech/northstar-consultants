@@ -114,4 +114,21 @@
   document.querySelectorAll("[data-year]").forEach(function (el) {
     el.textContent = String(new Date().getFullYear());
   });
+
+  /* Consent agreements: the whole labelled box is clickable and the submit
+     button stays disabled until the required checkbox has been checked. */
+  var consentInputs = document.querySelectorAll(
+    "label.consent input[name='terms'], label.consent input[name='consent']"
+  );
+  consentInputs.forEach(function (input) {
+    function syncSubmitState() {
+      var form = input.closest("form");
+      var submitBtn = form
+        ? form.querySelector("button[type='submit']")
+        : null;
+      if (submitBtn) submitBtn.disabled = !input.checked;
+    }
+    input.addEventListener("change", syncSubmitState);
+    syncSubmitState();
+  });
 })();

@@ -232,7 +232,7 @@
       var data = await response.json();
       if (greetingEl && data.user) {
         greetingEl.textContent =
-          "Signed in as " + (data.user.email || data.user.phone);
+          "Signed in as " + (data.user.username || data.user.email || data.user.phone);
       }
       return true;
     } catch (_) {

@@ -23,7 +23,7 @@ Your full-stack site is ready. It's a **Python FastAPI backend + JavaScript fron
 - `GET /api/enquiries`, `GET /api/summary`, `PATCH /api/enquiries/{id}` — staff dashboard
 - Rate limiting, CSP headers, SQL injection-safe queries
 
-**Company contact** (everywhere): `hello@northstarprocurement.co.ke` · `+254 701 076 202`
+**Company contact** (everywhere): `northstarconsultantske@gmail.com` · `+254 701 076 202`
 
 ## Local testing (already running)
 
@@ -142,4 +142,4 @@ SQLite is used (`data/northstar.db`). It's created automatically on first start.
 
 ## Support email
 
-All mail links use **hello@northstarprocurement.co.ke**. The contact form stores enquiries in the dashboard; email is the human-readable contact address. Configure actual mail delivery (e.g. SendGrid, Mailgun, or your host's SMTP) if you want form submissions to arrive in an inbox too.
+All mail links use **northstarconsultantske@gmail.com**. The contact form stores enquiries in the dashboard; email is the human-readable contact address. Configure actual mail delivery (e.g. SendGrid, Mailgun, or your host's SMTP) if you want form submissions to arrive in an inbox too.

@@ -225,6 +225,7 @@ def init_db() -> None:
             """
             CREATE TABLE IF NOT EXISTS users (
                 id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                username      TEXT,
                 email         TEXT UNIQUE,
                 phone         TEXT UNIQUE,
                 country_code  TEXT,
@@ -277,10 +278,92 @@ def init_db() -> None:
                 ON otp_challenges (expires_at);
             """
         )
+        # Existing databases predate usernames. Add the column in place and
+        # enforce uniqueness with an index so two accounts can never share a
+        # username (case-insensitively). Null usernames remain allowed for
+        # legacy accounts that still sign in with email or phone.
+        columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(users)")
+        }
+        if "username" not in columns:
+            conn.execute("ALTER TABLE users ADD COLUMN username TEXT")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username "
+            "ON users(username COLLATE NOCASE) WHERE username IS NOT NULL"
+        )
 
 
 def hash_ip(ip: str) -> str:
     return hashlib.sha256((IP_SALT + ip).encode("utf-8")).hexdigest()[:16]
+
+
+USERNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._-]{1,28}[a-z0-9])?$")
+RESERVED_USERNAMES = {
+    "admin",
+    "administrator",
+    "employee",
+    "customer",
+    "northstar",
+    "root",
+    "support",
+}
+
+
+def normalise_username(value: str) -> str:
+    """Validate and canonicalise a username.
+
+    Usernames are stored in lowercase so uniqueness and sign-in are
+    case-insensitive. They must contain at least one letter so an all-digit
+    username can never be confused with a legacy phone-number login.
+    """
+    username = (value or "").strip().lower()
+    if (
+        not (3 <= len(username) <= 30)
+        or not USERNAME_RE.fullmatch(username)
+        or not re.search(r"[a-z]", username)
+    ):
+        raise ValueError(
+            "Username must be 3-30 characters using letters, numbers, "
+            "dots, underscores or hyphens, and include at least one letter."
+        )
+    if username in RESERVED_USERNAMES:
+        raise ValueError("That username is reserved. Choose another one.")
+    return username
+
+
+def username_base(email: str | None, phone: str | None) -> str:
+    """Build a readable fallback username for older API clients."""
+    if email:
+        local = email.split("@", 1)[0].lower()
+        base = re.sub(r"[^a-z0-9._-]+", "", local).strip("._-")
+    else:
+        digits = re.sub(r"\D", "", phone or "")
+        base = ("user" + digits[-6:]) if digits else "user"
+    if not re.search(r"[a-z]", base):
+        base = "user" + base
+    if len(base) < 3:
+        base = "user" + base
+    return (base[:30].strip("._-") or "user")
+
+
+def unique_username(conn: sqlite3.Connection, base: str) -> str:
+    """Return the first available username derived from *base*."""
+    base = (base[:30].strip("._-") or "user")
+    if len(base) < 3:
+        base = "user" + base
+    candidate = base
+    for _ in range(50):
+        row = conn.execute(
+            "SELECT 1 FROM users WHERE username = ?", (candidate,)
+        ).fetchone()
+        if not row:
+            return candidate
+        suffix = "-" + secrets.token_hex(2)
+        candidate = base[: 30 - len(suffix)].rstrip("._-") + suffix
+    raise HTTPException(
+        status_code=409,
+        detail="Could not allocate a username. Please choose one manually.",
+    )
 
 
 def _password_digest(password: str) -> bytes:
@@ -343,7 +426,7 @@ def get_current_user(
         return None
     with connect() as conn:
         row = conn.execute(
-            "SELECT id, email, phone, country_code, role, is_active "
+            "SELECT id, username, email, phone, country_code, role, is_active "
             "FROM users WHERE id = ?",
             (data["uid"],),
         ).fetchone()
@@ -351,6 +434,7 @@ def get_current_user(
         return None
     return {
         "id": row["id"],
+        "username": row["username"],
         "email": row["email"],
         "phone": row["phone"],
         "country_code": row["country_code"],
@@ -434,6 +518,7 @@ def get_client_ip(request: Request) -> str:
 
 
 class RegisterIn(BaseModel):
+    username: str | None = Field(default=None, max_length=30)
     email: str | None = Field(default=None, max_length=254)
     phone: str | None = Field(default=None, max_length=32)
     country_code: str | None = Field(default=None, max_length=10)
@@ -449,6 +534,16 @@ class RegisterIn(BaseModel):
         if not value:
             raise ValueError("You must accept the terms to register.")
         return value
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def clean_username(cls, value):
+        if value is None:
+            return None
+        text = str(value).strip()
+        if not text:
+            return None
+        return normalise_username(text)
 
     @field_validator("email", "phone", mode="before")
     @classmethod
@@ -492,9 +587,11 @@ class RegisterIn(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def at_least_one_contact(self):
-        if not self.email and not self.phone:
-            raise ValueError("Provide an email address or phone number.")
+    def at_least_one_identifier(self):
+        if not self.username and not self.email and not self.phone:
+            raise ValueError(
+                "Choose a username, or provide an email address or phone number."
+            )
         return self
 
 
@@ -505,16 +602,11 @@ class LoginIn(BaseModel):
 
     @field_validator("identifier")
     @classmethod
-    def must_be_email_or_phone(cls, value: str) -> str:
+    def clean_identifier(cls, value: str) -> str:
         value = value.strip()
-        if "@" in value:
-            return value
-        digits = re.sub(r"[^\d]", "", value)
-        if len(digits) >= 6:
-            return value
-        raise ValueError(
-            "Enter the email address or phone number linked to your account."
-        )
+        if not value:
+            raise ValueError("Enter your username.")
+        return value
 
 
 class StatusUpdate(BaseModel):
@@ -956,6 +1048,22 @@ def _register_account(
     role = "employee" if portal == "employee" else "customer"
 
     with connect() as conn:
+        username = payload.username
+        if username:
+            existing_username = conn.execute(
+                "SELECT id FROM users WHERE username = ?", (username,)
+            ).fetchone()
+            if existing_username:
+                raise HTTPException(
+                    status_code=409,
+                    detail="That username is already taken. Choose another one.",
+                )
+        else:
+            # Compatibility for older clients that only sent an email/phone.
+            username = unique_username(
+                conn, username_base(payload.email, payload.phone)
+            )
+
         existing_email = None
         existing_phone = None
         email = payload.email
@@ -978,25 +1086,40 @@ def _register_account(
             )
 
         created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        cursor = conn.execute(
-            """
-            INSERT INTO users
-                (email, phone, country_code, password_hash, role, is_active, created_at)
-            VALUES (?, ?, ?, ?, ?, 1, ?)
-            """,
-            (
-                payload.email,
-                payload.phone,
-                payload.country_code,
-                hash_password(payload.password),
-                role,
-                created_at,
-            ),
-        )
+        try:
+            cursor = conn.execute(
+                """
+                INSERT INTO users
+                    (username, email, phone, country_code, password_hash,
+                     role, is_active, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+                """,
+                (
+                    username,
+                    payload.email,
+                    payload.phone,
+                    payload.country_code,
+                    hash_password(payload.password),
+                    role,
+                    created_at,
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            message = str(exc)
+            if "username" in message:
+                detail = "That username is already taken. Choose another one."
+            elif "email" in message:
+                detail = "Email already registered."
+            elif "phone" in message:
+                detail = "Phone number already registered."
+            else:
+                detail = "That account could not be created."
+            raise HTTPException(status_code=409, detail=detail) from exc
         user_id = cursor.lastrowid
 
     user_payload = {
         "id": user_id,
+        "username": username,
         "email": payload.email,
         "phone": payload.phone,
         "role": role,
@@ -1053,11 +1176,11 @@ def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONRespo
 
     identifier = payload.identifier.strip()
     with connect() as conn:
-        row = None
-        if re.match(r"^\+?\d", identifier):
-            row = conn.execute(
-                "SELECT * FROM users WHERE phone = ?", (identifier,)
-            ).fetchone()
+        # Usernames are the primary sign-in identifier. Email and phone lookups
+        # remain for accounts created before usernames were introduced.
+        row = conn.execute(
+            "SELECT * FROM users WHERE username = ?", (identifier.lower(),)
+        ).fetchone()
         if row is None and "@" in identifier:
             row = conn.execute(
                 "SELECT * FROM users WHERE email = ?", (identifier.lower(),)
@@ -1118,6 +1241,7 @@ def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONRespo
             "ok": True,
             "user": {
                 "id": row["id"],
+                "username": row["username"],
                 "email": row["email"],
                 "phone": row["phone"],
                 "role": row["role"],
@@ -1227,6 +1351,7 @@ def otp_verify(payload: OtpVerifyIn, request: Request):
             "ok": True,
             "user": {
                 "id": user["id"],
+                "username": user["username"],
                 "email": user["email"],
                 "phone": user["phone"],
                 "role": user["role"],
