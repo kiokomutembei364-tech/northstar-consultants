@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Literal
+from urllib.parse import unquote
 
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 import bcrypt
@@ -53,14 +54,76 @@ SITE_VERSION = "1.1.0"
 
 MAX_MESSAGE = 4000
 
+# Static files the public site may expose. Everything else (Python source,
+# the SQLite database, dotfiles, deploy configs) is blocked in middleware.
+SAFE_STATIC_EXTENSIONS = {
+    ".html", ".css", ".js", ".mjs", ".map",
+    ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".bmp",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+    ".webmanifest",
+}
+PRIVATE_PATH_PREFIXES = (
+    "/data", "/src", "/tests", "/__pycache__",
+    "/.venv", "/.git", "/deploy-flat",
+)
+EXTENSIONLESS_PRIVATE = {
+    "/procfile", "/license", "/licence", "/dockerfile", "/makefile",
+}
+
+
+def is_private_path(raw_path: str) -> bool:
+    """True when a request path must never be served as a static file."""
+    path = unquote(raw_path).replace("\\", "/").lower()
+    if "\x00" in path:
+        return True
+    segments = [segment for segment in path.split("/") if segment]
+    # Dotfiles / dot directories: .env, .gitignore, .git/config, ...
+    if any(segment.startswith(".") for segment in segments):
+        return True
+    stripped = path.rstrip("/") or "/"
+    if stripped in EXTENSIONLESS_PRIVATE:
+        return True
+    if any(
+        stripped == prefix or stripped.startswith(prefix + "/")
+        for prefix in PRIVATE_PATH_PREFIXES
+    ):
+        return True
+    last = segments[-1] if segments else ""
+    if "." in last:
+        extension = "." + last.rsplit(".", 1)[1]
+        if extension not in SAFE_STATIC_EXTENSIONS:
+            return True
+    return False
+
 ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
 IS_PRODUCTION = os.environ.get("ENV", "").lower() == "production" or bool(
     os.environ.get("RENDER")
 )
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
-SESSION_SECRET = os.environ.get(
-    "SESSION_SECRET", secrets.token_urlsafe(32)
-)
+
+
+def _load_or_create_session_secret() -> str:
+    """Prefer the SESSION_SECRET env var; otherwise keep a private random
+    secret in the data directory so sessions survive restarts. The data
+    directory is never served publicly (see is_private_path)."""
+    env_secret = os.environ.get("SESSION_SECRET")
+    if env_secret:
+        return env_secret
+    secret_path = DATA_DIR / ".session_secret"
+    try:
+        if secret_path.exists():
+            existing = secret_path.read_text(encoding="utf-8").strip()
+            if existing:
+                return existing
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        generated = secrets.token_urlsafe(48)
+        secret_path.write_text(generated, encoding="utf-8")
+        return generated
+    except OSError:
+        return secrets.token_urlsafe(48)
+
+
+SESSION_SECRET = _load_or_create_session_secret()
 IP_SALT = os.environ.get("IP_SALT") or secrets.token_hex(16)
 
 if not ADMIN_PASSWORD:
@@ -390,6 +453,15 @@ class RateLimiter:
     def allow(self, key: str) -> bool:
         now = time.monotonic()
         with self.lock:
+            # Bound memory: drop idle keys if the map grows large.
+            if len(self.hits) > 10_000:
+                stale = [
+                    stored
+                    for stored, bucket in self.hits.items()
+                    if not bucket or now - bucket[-1] > self.window
+                ]
+                for stored in stale:
+                    del self.hits[stored]
             bucket = self.hits[key]
             while bucket and now - bucket[0] > self.window:
                 bucket.popleft()
@@ -425,8 +497,13 @@ app = FastAPI(
 
 
 @app.middleware("http")
-async def security_headers(request: Request, call_next):
-    response = await call_next(request)
+async def security_middleware(request: Request, call_next):
+    if is_private_path(request.url.path):
+        response = JSONResponse(
+            status_code=404, content={"detail": "Not found."}
+        )
+    else:
+        response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault(
@@ -435,6 +512,13 @@ async def security_headers(request: Request, call_next):
     response.headers.setdefault(
         "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
     )
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+    if IS_PRODUCTION:
+        response.headers.setdefault(
+            "Strict-Transport-Security",
+            "max-age=31536000; includeSubDomains",
+        )
     response.headers.setdefault(
         "Content-Security-Policy",
         "default-src 'self'; "
@@ -457,6 +541,8 @@ async def security_headers(request: Request, call_next):
 
 @app.post("/api/auth/register", status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterIn, request: Request, response: Response):
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
     client_ip = request.client.host if request.client else "unknown"
     if not auth_limiter.allow(client_ip):
         raise HTTPException(status_code=429, detail="Too many requests.")
@@ -482,8 +568,8 @@ def register(payload: RegisterIn, request: Request, response: Response):
     with connect() as conn:
         existing_email = None
         existing_phone = None
-        email = payload.get("email")
-        phone = payload.get("phone")
+        email = payload.email
+        phone = payload.phone
         if email:
             existing_email = conn.execute(
                 "SELECT id FROM users WHERE email = ?", (email,)
@@ -547,6 +633,8 @@ def register(payload: RegisterIn, request: Request, response: Response):
 
 @app.post("/api/auth/login")
 def login(payload: LoginIn, request: Request):
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
     client_ip = request.client.host if request.client else "unknown"
     if not auth_limiter.allow(client_ip):
         raise HTTPException(status_code=429, detail="Too many requests.")
@@ -777,26 +865,30 @@ app.add_api_route("/login", lambda: auth_page("login.html"), methods=["GET"])
 app.add_api_route(
     "/register", lambda: auth_page("register.html"), methods=["GET"]
 )
-app.add_api_route(
-    "/dashboard/customer",
-    lambda: auth_page("customer-dashboard.html"),
-    methods=["GET"],
-)
-app.add_api_route(
-    "/dashboard/employee",
-    lambda: auth_page("employee-dashboard.html"),
-    methods=["GET"],
-)
 
-def dashboard_guard(request: Request):
+
+@app.get("/dashboard/customer")
+def customer_dashboard(request: Request):
     user = get_current_user(request)
     if not user:
-        return RedirectResponse(url="/login?next=" + request.url.path, status_code=302)
-    if request.url.path.endswith("customer-dashboard.html") and user["role"] != "customer":
+        return RedirectResponse(
+            url="/login?next=/dashboard/customer", status_code=302
+        )
+    if user["role"] != "customer":
         return RedirectResponse(url="/dashboard/employee", status_code=302)
-    if request.url.path.endswith("employee-dashboard.html") and user["role"] != "employee":
+    return auth_page("customer-dashboard.html")
+
+
+@app.get("/dashboard/employee")
+def employee_dashboard(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(
+            url="/login?next=/dashboard/employee", status_code=302
+        )
+    if user["role"] != "employee":
         return RedirectResponse(url="/dashboard/customer", status_code=302)
-    return None
+    return auth_page("employee-dashboard.html")
 
 
 app.mount(
