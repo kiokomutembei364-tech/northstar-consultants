@@ -5,7 +5,7 @@
   var form = document.getElementById("contact-form");
   if (!form) return;
 
-  var statusEl = document.getElementById("form-status");
+  var statusEl = document.getElementById("contact-status");
   var submitBtn = form.querySelector('button[type="submit"]');
   var originalLabel = submitBtn ? submitBtn.innerHTML : "";
 
