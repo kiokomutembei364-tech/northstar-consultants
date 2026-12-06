@@ -867,6 +867,31 @@ app.add_api_route(
 )
 
 
+@app.get("/contact")
+def contact_page():
+    return auth_page("contact.html")
+
+
+@app.get("/about")
+def about_page():
+    return auth_page("about.html")
+
+
+@app.get("/services")
+def services_page():
+    return auth_page("services.html")
+
+
+@app.get("/privacy")
+def privacy_page():
+    return auth_page("privacy.html")
+
+
+@app.get("/terms")
+def terms_page():
+    return auth_page("terms.html")
+
+
 @app.get("/dashboard/customer")
 def customer_dashboard(request: Request):
     user = get_current_user(request)
@@ -889,6 +914,34 @@ def employee_dashboard(request: Request):
     if user["role"] != "employee":
         return RedirectResponse(url="/dashboard/customer", status_code=302)
     return auth_page("employee-dashboard.html")
+
+
+@app.get("/admin")
+def admin_portal(request: Request):
+    """Staff admin view with filters and CSV export."""
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/login?next=/admin", status_code=302)
+    if user["role"] != "employee":
+        return RedirectResponse(url="/dashboard/customer", status_code=302)
+    return auth_page("admin.html")
+
+
+# Direct dashboard file URLs are redirected to the guarded routes so the
+# static mount cannot bypass the role checks above.
+@app.get("/customer-dashboard.html")
+def legacy_customer_dashboard():
+    return RedirectResponse(url="/dashboard/customer", status_code=302)
+
+
+@app.get("/employee-dashboard.html")
+def legacy_employee_dashboard():
+    return RedirectResponse(url="/dashboard/employee", status_code=302)
+
+
+@app.get("/admin.html")
+def legacy_admin_dashboard():
+    return RedirectResponse(url="/admin", status_code=302)
 
 
 app.mount(

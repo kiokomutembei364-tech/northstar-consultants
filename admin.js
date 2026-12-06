@@ -8,6 +8,8 @@
   var filterButtons = Array.from(document.querySelectorAll(".filter-btn"));
   var refreshBtn = document.getElementById("refresh-btn");
   var exportBtn = document.getElementById("export-btn");
+  var greetingEl = document.getElementById("user-greeting");
+  var logoutBtn = document.getElementById("logout-btn");
 
   var state = { filter: "all", items: [], total: 0 };
 
@@ -218,5 +220,42 @@
     });
   }
 
-  load();
+  async function initSession() {
+    try {
+      var response = await fetch("/api/auth/me", {
+        headers: { Accept: "application/json" }
+      });
+      if (!response.ok) {
+        window.location.href = "/login?next=/admin";
+        return false;
+      }
+      var data = await response.json();
+      if (greetingEl && data.user) {
+        greetingEl.textContent =
+          "Signed in as " + (data.user.email || data.user.phone);
+      }
+      return true;
+    } catch (_) {
+      window.location.href = "/login?next=/admin";
+      return false;
+    }
+  }
+
+  if (logoutBtn) {
+    logoutBtn.addEventListener("click", async function () {
+      try {
+        await fetch("/api/auth/logout", {
+          method: "POST",
+          headers: { Accept: "application/json" }
+        });
+      } catch (_) {
+        /* ignore network errors while signing out */
+      }
+      window.location.href = "/login";
+    });
+  }
+
+  initSession().then(function (authenticated) {
+    if (authenticated) load();
+  });
 })();
