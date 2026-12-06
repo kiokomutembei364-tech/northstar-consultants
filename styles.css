@@ -2020,10 +2020,34 @@ button {
 }
 
 .consent a {
-  color: var(--ink);
+  color: var(--gold-deep);
+  font-weight: 600;
   text-decoration: underline;
-  text-decoration-color: rgba(211, 162, 77, 0.7);
+  text-decoration-color: currentColor;
   text-underline-offset: 3px;
+}
+
+.consent a:hover {
+  color: var(--ink);
+}
+
+.auth-legal {
+  margin: 1rem 0 0;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  text-align: center;
+  color: var(--muted);
+}
+
+.auth-legal a {
+  color: var(--gold-deep);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.auth-legal a:hover {
+  color: var(--ink);
 }
 
 .btn[disabled] {
