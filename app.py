@@ -1,4 +1,4 @@
-"""NorthStar Procurement Consultants — FastAPI backend with dual-portal auth.
+"""NorthStar Procurement Consultants â€” FastAPI backend with dual-portal auth.
 
 Customers and employees register/login with email OR phone (any country) +
 password (min 6 chars). Sessions are signed, HttpOnly cookies.
@@ -18,6 +18,7 @@ import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from ipaddress import ip_address
 from pathlib import Path
 from threading import Lock
 from typing import Literal
@@ -330,6 +331,24 @@ def same_origin(request: Request) -> bool:
     return origin.split("://")[-1].rstrip("/") == host.rstrip("/")
 
 
+def get_client_ip(request: Request) -> str:
+    """Best-effort real client IP behind Render's reverse proxy.
+
+    Render appends the connecting address to X-Forwarded-For. Use the last
+    entry (the address added by the proxy) so a spoofed prefix cannot evade
+    rate limiting, and fall back to the socket address locally.
+    """
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        candidate = forwarded.split(",")[-1].strip()
+        try:
+            ip_address(candidate)
+            return candidate
+        except ValueError:
+            pass
+    return request.client.host if request.client else "unknown"
+
+
 # ---------------------------------------------------------------------------
 # Pydantic models
 # ---------------------------------------------------------------------------
@@ -543,7 +562,7 @@ async def security_middleware(request: Request, call_next):
 def register(payload: RegisterIn, request: Request, response: Response):
     if not same_origin(request):
         raise HTTPException(status_code=403, detail="Origin not allowed.")
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     if not auth_limiter.allow(client_ip):
         raise HTTPException(status_code=429, detail="Too many requests.")
     
@@ -635,7 +654,7 @@ def register(payload: RegisterIn, request: Request, response: Response):
 def login(payload: LoginIn, request: Request):
     if not same_origin(request):
         raise HTTPException(status_code=403, detail="Origin not allowed.")
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     if not auth_limiter.allow(client_ip):
         raise HTTPException(status_code=429, detail="Too many requests.")
     
@@ -722,7 +741,7 @@ def create_enquiry(request: Request, payload: EnquiryIn = Body(...)) -> JSONResp
     if not same_origin(request):
         raise HTTPException(status_code=403, detail="Origin not allowed.")
 
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     if not enquiry_limiter.allow(client_ip):
         raise HTTPException(
             status_code=429,
