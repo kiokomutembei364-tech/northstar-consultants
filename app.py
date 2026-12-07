@@ -1,4 +1,4 @@
-"""NorthStar Procurement Consultants — FastAPI backend with dual-portal auth.
+"""NorthStar Procurement Consultants - FastAPI backend with dual-portal auth.
 
 Customers and employees register and sign in with a unique username or
 registered email address, plus password (minimum 6 characters). Sessions are

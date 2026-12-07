@@ -1,4 +1,4 @@
-/* NorthStar — contact form -> POST /api/enquiries */
+/* NorthStar - contact form -> POST /api/enquiries */
 (function () {
   "use strict";
 
@@ -64,7 +64,7 @@
       try { body = await response.json(); } catch (_) {}
 
       if (response.ok) {
-        showStatus("Thank you — your enquiry has been received. We aim to reply within two working days.", "ok");
+        showStatus("Thank you - your enquiry has been received. We aim to reply within two working days.", "ok");
         form.reset();
       } else if (response.status === 429) {
         showStatus(body.detail || "Too many enquiries. Please try again in a few minutes.", "error");

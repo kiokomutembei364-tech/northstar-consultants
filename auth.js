@@ -1,4 +1,4 @@
-/* NorthStar — shared auth helpers */
+/* NorthStar - shared auth helpers */
 (function () {
   "use strict";
 

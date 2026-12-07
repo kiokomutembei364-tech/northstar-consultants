@@ -1,4 +1,4 @@
-/* NorthStar — site interactions (navigation, reveal, counters) */
+/* NorthStar - site interactions (navigation, reveal, counters) */
 (function () {
   "use strict";
 

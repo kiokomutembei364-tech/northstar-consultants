@@ -1,4 +1,4 @@
-/* NorthStar — admin dashboard */
+/* NorthStar - admin dashboard */
 (function () {
   "use strict";
 
@@ -35,7 +35,7 @@
       "chat_messages", "chat_handoffs"
     ].forEach(function (key) {
       var el = document.querySelector('[data-count-for="' + key + '"]');
-      if (el) el.textContent = summary && typeof summary[key] === "number" ? summary[key] : "—";
+      if (el) el.textContent = summary && typeof summary[key] === "number" ? summary[key] : "-";
     });
   }
 
@@ -142,7 +142,7 @@
 
   function textCell(value, className) {
     var td = document.createElement("td");
-    td.textContent = value == null || value === "" ? "—" : String(value);
+    td.textContent = value == null || value === "" ? "-" : String(value);
     if (className) td.className = className;
     return td;
   }
@@ -154,7 +154,7 @@
   function emailCell(value) {
     var td = document.createElement("td");
     td.className = "cell-email";
-    if (!value) { td.textContent = "—"; return td; }
+    if (!value) { td.textContent = "-"; return td; }
     var link = document.createElement("a");
     link.href = "mailto:" + value;
     link.textContent = value;

@@ -1,4 +1,4 @@
-/* NorthStar — customer portal 3D engagement orbit.
+/* NorthStar - customer portal 3D engagement orbit.
    Dependency-free canvas renderer: no external libraries, CSP-safe,
    and it respects prefers-reduced-motion. */
 (function () {

@@ -1,4 +1,4 @@
-/* NorthStar — customer and employee sign-in / registration forms */
+/* NorthStar - customer and employee sign-in / registration forms */
 (function () {
   "use strict";
 

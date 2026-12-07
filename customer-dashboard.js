@@ -1,4 +1,4 @@
-/* NorthStar — customer dashboard */
+/* NorthStar - customer dashboard */
 (function () {
   "use strict";
 
@@ -82,7 +82,7 @@
   function setCounts(data) {
     ["total", "new", "contacted", "closed"].forEach(function (key) {
       var el = document.querySelector('[data-count-for="' + key + '"]');
-      if (el) el.textContent = data && typeof data[key] === "number" ? data[key] : "—";
+      if (el) el.textContent = data && typeof data[key] === "number" ? data[key] : "-";
     });
   }
 

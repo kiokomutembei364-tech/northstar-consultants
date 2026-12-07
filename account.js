@@ -1,4 +1,4 @@
-/* NorthStar — change password */
+/* NorthStar - change password */
 (function () {
   "use strict";
 
