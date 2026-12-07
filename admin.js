@@ -26,7 +26,14 @@
   }
 
   function setCounts(summary) {
-    ["total", "new", "contacted", "closed"].forEach(function (key) {
+    [
+      "total", "new", "contacted", "closed",
+      "customers", "employees", "total_users",
+      "active_customers", "active_employees", "registered_today",
+      "customers_registered_today", "employees_registered_today",
+      "active_today", "customers_with_enquiries", "enquiries_today",
+      "chat_messages", "chat_handoffs"
+    ].forEach(function (key) {
       var el = document.querySelector('[data-count-for="' + key + '"]');
       if (el) el.textContent = summary && typeof summary[key] === "number" ? summary[key] : "—";
     });
@@ -133,6 +140,139 @@
     if (exportBtn) exportBtn.disabled = state.items.length === 0;
   }
 
+  function textCell(value, className) {
+    var td = document.createElement("td");
+    td.textContent = value == null || value === "" ? "—" : String(value);
+    if (className) td.className = className;
+    return td;
+  }
+
+  function when(value, fallback) {
+    return value ? formatDate(value) : (fallback || "Never");
+  }
+
+  function emailCell(value) {
+    var td = document.createElement("td");
+    td.className = "cell-email";
+    if (!value) { td.textContent = "—"; return td; }
+    var link = document.createElement("a");
+    link.href = "mailto:" + value;
+    link.textContent = value;
+    td.appendChild(link);
+    return td;
+  }
+
+  function accountCell(item, nameFallback) {
+    var td = document.createElement("td");
+    var name = document.createElement("div");
+    name.className = "cell-name";
+    name.textContent = item.username || item.email || item.phone || nameFallback || "User";
+    td.appendChild(name);
+    if (item.role) {
+      var role = document.createElement("div");
+      role.style.fontSize = "0.8rem";
+      role.style.color = "var(--muted)";
+      role.textContent = item.role;
+      td.appendChild(role);
+    }
+    return td;
+  }
+
+  function renderCustomers(items) {
+    var target = document.getElementById("admin-customer-rows");
+    var emptyState = document.getElementById("admin-customer-empty");
+    if (!target) return;
+    target.innerHTML = "";
+    items = items || [];
+    if (emptyState) emptyState.style.display = items.length ? "none" : "block";
+    items.forEach(function (item) {
+      var tr = document.createElement("tr");
+      tr.appendChild(accountCell(item, "Customer"));
+      tr.appendChild(emailCell(item.email));
+      tr.appendChild(textCell(item.is_active ? "Active" : "Inactive"));
+      tr.appendChild(textCell(when(item.created_at, "Unknown"), "cell-date"));
+      tr.appendChild(textCell(when(item.last_login, "Never"), "cell-date"));
+      tr.appendChild(textCell(Number(item.enquiries_count || 0)));
+      tr.appendChild(textCell(when(item.last_enquiry_at, "None"), "cell-date"));
+      tr.appendChild(textCell(when(item.last_activity_at, "No activity"), "cell-date"));
+      target.appendChild(tr);
+    });
+  }
+
+  function renderEmployees(items) {
+    var target = document.getElementById("admin-employee-rows");
+    var emptyState = document.getElementById("admin-employee-empty");
+    if (!target) return;
+    target.innerHTML = "";
+    items = items || [];
+    if (emptyState) emptyState.style.display = items.length ? "none" : "block";
+    items.forEach(function (item) {
+      var tr = document.createElement("tr");
+      tr.appendChild(accountCell(item, "Employee"));
+      tr.appendChild(emailCell(item.email));
+      tr.appendChild(textCell(item.is_active ? "Active" : "Inactive"));
+      tr.appendChild(textCell(when(item.created_at, "Unknown"), "cell-date"));
+      tr.appendChild(textCell(when(item.last_login, "Never"), "cell-date"));
+      tr.appendChild(textCell(when(item.last_activity_at, "No activity"), "cell-date"));
+      target.appendChild(tr);
+    });
+  }
+
+  function eventLabel(value) {
+    var labels = {
+      registration: "Registration",
+      login: "Signed in",
+      logout: "Signed out",
+      password_change: "Password changed",
+      consultation_submitted: "Consultation / enquiry submitted",
+      status_updated: "Enquiry status changed",
+      chat_message: "Live bot chat inquiry",
+      chat_handoff: "Human agent requested"
+    };
+    return labels[value] || (value || "Activity").replace(/_/g, " ");
+  }
+
+  function renderActivity(items) {
+    var target = document.getElementById("admin-activity");
+    if (!target) return;
+    target.innerHTML = "";
+    items = items || [];
+    if (!items.length) {
+      var emptyTr = document.createElement("tr");
+      var emptyTd = document.createElement("td");
+      emptyTd.colSpan = 5;
+      emptyTd.textContent = "No recorded activity yet.";
+      emptyTr.appendChild(emptyTd);
+      target.appendChild(emptyTr);
+      return;
+    }
+    items.forEach(function (item) {
+      var tr = document.createElement("tr");
+      tr.appendChild(textCell(when(item.created_at, ""), "cell-date"));
+      tr.appendChild(textCell(item.portal === "employee" ? "Employee" : item.portal === "customer" ? "Customer" : item.portal || "Customer"));
+      tr.appendChild(textCell(item.actor || "Anonymous"));
+      tr.appendChild(textCell(eventLabel(item.event_type)));
+      tr.appendChild(textCell(item.summary));
+      target.appendChild(tr);
+    });
+  }
+
+  async function loadOverview() {
+    try {
+      var response = await fetch("/api/admin/overview", { headers: { Accept: "application/json" } });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      var data = await response.json();
+      renderCustomers(data.customers || []);
+      renderEmployees(data.employees || []);
+      renderActivity(data.recent_activity || []);
+      setCounts(data.stats || {});
+      var lastUpdated = document.getElementById("admin-last-updated");
+      if (lastUpdated) lastUpdated.textContent = "Updated " + formatDate(data.generated_at);
+    } catch (_) {
+      showError("Could not load admin overview. Refresh and try again.");
+    }
+  }
+
   async function updateStatus(id, status, badge, select) {
     select.disabled = true;
     try {
@@ -146,20 +286,12 @@
       badge.textContent = status;
       var item = state.items.find(function (row) { return row.id === id; });
       if (item) item.status = status;
-      loadSummary();
+      loadOverview();
     } catch (_) {
       showError("Could not update the status. Please refresh and try again.");
     } finally {
       select.disabled = false;
     }
-  }
-
-  async function loadSummary() {
-    try {
-      var response = await fetch("/api/summary");
-      if (!response.ok) return;
-      setCounts(await response.json());
-    } catch (_) {}
   }
 
   async function load() {
@@ -174,7 +306,7 @@
       state.items = data.items || [];
       state.total = data.total || 0;
       render();
-      await loadSummary();
+      await loadOverview();
     } catch (_) {
       showError("Could not load enquiries. Refresh the page and sign in again if prompted.");
     } finally {
@@ -266,6 +398,11 @@
   }
 
   initSession().then(function (authenticated) {
-    if (authenticated) load();
+    if (!authenticated) return;
+    load();
+    window.setInterval(function () {
+      if (document.hidden || (refreshBtn && refreshBtn.disabled)) return;
+      load();
+    }, 15000);
   });
 })();

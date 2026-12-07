@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Admin portal — NorthStar Procurement Consultants</title>
-<meta name="description" content="Full enquiry register and CSV export for NorthStar staff.">
+<meta name="description" content="Monitor customer and employee portals, consultation requests, activity, status updates and CSV exports for NorthStar staff.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -45,7 +45,7 @@
       <div class="admin-top">
         <div class="admin-top__title">
           <h1>Admin portal</h1>
-          <p>The full enquiry register with filters, status updates, and CSV export.</p>
+          <p>Monitor customer and employee activity, consultation requests, status changes, recent events, filters, and CSV export.</p>
         </div>
         <div class="admin-top__actions">
           <div class="filters">
@@ -59,28 +59,41 @@
         </div>
       </div>
 
-      <div class="admin-stats">
-        <div class="stat-pill">
-          <div class="stat-pill__value" data-count-for="total">—</div>
-          <div class="stat-pill__label">Total enquiries</div>
-        </div>
-        <div class="stat-pill">
-          <div class="stat-pill__value" data-count-for="new">—</div>
-          <div class="stat-pill__label">New</div>
-        </div>
-        <div class="stat-pill">
-          <div class="stat-pill__value" data-count-for="contacted">—</div>
-          <div class="stat-pill__label">In progress</div>
-        </div>
-        <div class="stat-pill">
-          <div class="stat-pill__value" data-count-for="closed">—</div>
-          <div class="stat-pill__label">Closed</div>
-        </div>
+      <div class="admin-stats" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));">
+        <div class="stat-pill"><div class="stat-pill__value" data-count-for="customers">—</div><div class="stat-pill__label">Customers</div></div>
+        <div class="stat-pill"><div class="stat-pill__value" data-count-for="employees">—</div><div class="stat-pill__label">Employees</div></div>
+        <div class="stat-pill"><div class="stat-pill__value" data-count-for="total">—</div><div class="stat-pill__label">Total enquiries</div></div>
+        <div class="stat-pill"><div class="stat-pill__value" data-count-for="new">—</div><div class="stat-pill__label">New</div></div>
+        <div class="stat-pill"><div class="stat-pill__value" data-count-for="contacted">—</div><div class="stat-pill__label">In progress</div></div>
+        <div class="stat-pill"><div class="stat-pill__value" data-count-for="closed">—</div><div class="stat-pill__label">Closed</div></div>
+        <div class="stat-pill"><div class="stat-pill__value" data-count-for="enquiries_today">—</div><div class="stat-pill__label">Enquiries today</div></div>
+        <div class="stat-pill"><div class="stat-pill__value" data-count-for="active_today">—</div><div class="stat-pill__label">Active today</div></div>
+        <div class="stat-pill"><div class="stat-pill__value" data-count-for="chat_messages">—</div><div class="stat-pill__label">Bot chats</div></div>
+        <div class="stat-pill"><div class="stat-pill__value" data-count-for="chat_handoffs">—</div><div class="stat-pill__label">Agent requests</div></div>
       </div>
+
+      <section style="margin-top: 2rem;" aria-labelledby="customer-portal-title">
+        <div class="admin-top" style="margin-bottom: 1rem; padding-bottom: 1rem;"><div class="admin-top__title"><h2 id="customer-portal-title">Customer portal</h2><p>Registration, sign-in, consultation and enquiry activity for clients.</p></div></div>
+        <div class="table-wrap"><table class="admin-table"><thead><tr><th>Customer</th><th>Email</th><th>Status</th><th>Registered</th><th>Last sign-in</th><th>Enquiries</th><th>Last enquiry</th><th>Last activity</th></tr></thead><tbody id="admin-customer-rows"></tbody></table></div>
+        <div class="admin-empty" id="admin-customer-empty" style="display: none;"><p>No customers have registered yet.</p></div>
+      </section>
+
+      <section style="margin-top: 2rem;" aria-labelledby="employee-portal-title">
+        <div class="admin-top" style="margin-bottom: 1rem; padding-bottom: 1rem;"><div class="admin-top__title"><h2 id="employee-portal-title">Employee portal</h2><p>Staff registration, sign-in, password and enquiry-management activity.</p></div></div>
+        <div class="table-wrap"><table class="admin-table"><thead><tr><th>Employee</th><th>Email</th><th>Status</th><th>Registered</th><th>Last sign-in</th><th>Last activity</th></tr></thead><tbody id="admin-employee-rows"></tbody></table></div>
+        <div class="admin-empty" id="admin-employee-empty" style="display: none;"><p>No employees have registered yet.</p></div>
+      </section>
+
+      <section style="margin-top: 2rem;" aria-labelledby="activity-title">
+        <div class="admin-top" style="margin-bottom: 1rem; padding-bottom: 1rem;"><div class="admin-top__title"><h2 id="activity-title">Recent activity</h2><p>Registration, sign-in/out, consultation, chat, status and password events. Auto-refreshes every 15 seconds.</p></div><span id="admin-last-updated" class="form-note">Waiting…</span></div>
+        <div class="table-wrap"><table class="admin-table"><thead><tr><th>Time</th><th>Portal</th><th>User</th><th>Event</th><th>What happened</th></tr></thead><tbody id="admin-activity"></tbody></table></div>
+      </section>
 
       <div class="admin-error" id="admin-error" role="alert"></div>
 
-      <div class="admin-toolbar">
+      <section style="margin-top: 2rem;" aria-labelledby="enquiry-register-title">
+      <h2 id="enquiry-register-title" style="margin-bottom: 1rem;">Consultation and enquiry register</h2>
+      <div class="admin-toolbar" style="margin-bottom: 1rem;">
         <label style="font-size: 0.8125rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em;">Change an enquiry&rsquo;s status below &mdash; the customer sees the update immediately.</label>
       </div>
 
@@ -108,6 +121,7 @@
         Admin access is limited to signed-in NorthStar staff. Export the current
         filtered view to CSV for reporting or handover.
       </p>
+      </section>
     </div>
   </section>
 </main>

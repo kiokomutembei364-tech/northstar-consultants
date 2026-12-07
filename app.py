@@ -1,7 +1,8 @@
-"""NorthStar Procurement Consultants â€” FastAPI backend with dual-portal auth.
+"""NorthStar Procurement Consultants — FastAPI backend with dual-portal auth.
 
-Customers and employees register/login with email OR phone (any country) +
-password (min 6 chars). Sessions are signed, HttpOnly cookies.
+Customers and employees register and sign in with a unique username or
+registered email address, plus password (minimum 6 characters). Sessions are
+signed, HttpOnly cookies.
 
 Run locally:
     uvicorn app:app --host 0.0.0.0 --port 8000 --env-file
@@ -283,6 +284,20 @@ def init_db() -> None:
                 FOREIGN KEY (user_id) REFERENCES users(id)
             );
 
+            CREATE TABLE IF NOT EXISTS activity_log (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at    TEXT NOT NULL,
+                user_id       INTEGER,
+                actor         TEXT,
+                role          TEXT,
+                portal        TEXT,
+                event_type    TEXT NOT NULL,
+                summary       TEXT NOT NULL,
+                entity_type   TEXT,
+                entity_id     INTEGER,
+                FOREIGN KEY (user_id) REFERENCES users(id)
+            );
+
             CREATE INDEX IF NOT EXISTS idx_users_email    ON users(email);
             CREATE INDEX IF NOT EXISTS idx_users_phone    ON users(phone);
             CREATE INDEX IF NOT EXISTS idx_enquiries_user ON enquiries(user_id);
@@ -292,6 +307,12 @@ def init_db() -> None:
                 ON enquiries (status);
             CREATE INDEX IF NOT EXISTS idx_otp_expires
                 ON otp_challenges (expires_at);
+            CREATE INDEX IF NOT EXISTS idx_activity_created
+                ON activity_log(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_activity_user
+                ON activity_log(user_id);
+            CREATE INDEX IF NOT EXISTS idx_activity_portal
+                ON activity_log(portal);
             """
         )
         # Existing databases predate usernames. Add the column in place and
@@ -649,6 +670,41 @@ class PasswordChangeIn(BaseModel):
     new_password: str = Field(min_length=6, max_length=128)
 
 
+class ChatIn(BaseModel):
+    message: str = Field(min_length=1, max_length=1500)
+
+    @field_validator("message", mode="before")
+    @classmethod
+    def clean_message(cls, value):
+        if value is None:
+            return ""
+        text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(value))
+        return re.sub(r"[ \t]+", " ", text).strip()
+
+
+class ChatHandoffIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    message: str = Field(min_length=10, max_length=2500)
+    consent: bool
+    transcript: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("name", "message", "transcript", mode="before")
+    @classmethod
+    def clean_chat_text(cls, value):
+        if value is None:
+            return None
+        text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(value))
+        return re.sub(r"[ \t]+", " ", text).strip()
+
+    @field_validator("consent")
+    @classmethod
+    def must_consent(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError("Consent is required to contact an agent.")
+        return value
+
+
 class StatusUpdate(BaseModel):
     status: Literal["new", "contacted", "closed"]
 
@@ -733,6 +789,7 @@ class RateLimiter:
 
 
 enquiry_limiter = RateLimiter(limit=5, window_seconds=600)
+chat_limiter = RateLimiter(limit=30, window_seconds=300)
 auth_limiter = RateLimiter(limit=10, window_seconds=300)
 otp_limiter = RateLimiter(limit=20, window_seconds=600)
 
@@ -1134,6 +1191,210 @@ def _create_otp_challenge(
 # ---------------------------------------------------------------------------
 
 
+def record_activity(
+    conn: sqlite3.Connection,
+    *,
+    event_type: str,
+    summary: str,
+    portal: str = "customer",
+    user_id: int | None = None,
+    actor: str | None = None,
+    role: str | None = None,
+    entity_type: str | None = None,
+    entity_id: int | None = None,
+) -> None:
+    """Append a privacy-safe event for the admin activity monitor."""
+    created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    conn.execute(
+        """
+        INSERT INTO activity_log
+            (created_at, user_id, actor, role, portal, event_type,
+             summary, entity_type, entity_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            created_at,
+            user_id,
+            (actor or "Anonymous")[:120],
+            (role or "anonymous")[:30],
+            (portal or "customer")[:30],
+            event_type[:60],
+            summary[:300],
+            entity_type,
+            entity_id,
+        ),
+    )
+
+
+def chat_reply(message: str) -> dict[str, object]:
+    """Answer common enquiries honestly; hand off rather than inventing facts."""
+    text = re.sub(r"\s+", " ", message.strip().lower())
+    book = {"label": "Book a consultation", "href": "/contact#book"}
+    agent = {"label": "Talk to an agent", "action": "handoff"}
+    services = {"label": "Explore services", "href": "/services"}
+    contact = {"label": "Contact details", "href": "/contact#book"}
+    customer = {"label": "Customer portal", "href": "/login"}
+
+    if not text:
+        return {
+            "reply": "Tell me what you need help with.",
+            "actions": [book, agent],
+            "handoff_recommended": False,
+        }
+
+    dissatisfied = any(
+        phrase in text
+        for phrase in (
+            "not satisfied", "dissatisfied", "not satisfied", "unsatisfied",
+            "not happy", "unhappy", "frustrated", "frustrating", "angry",
+            "complaint", "complain", "not helpful", "didn't help",
+            "did not help", "not answer", "not answered", "wrong answer",
+            "not what i asked", "not what i need", "try again", "no good",
+            "unsatisfactory", "not working", "doesn't work", "does not work",
+        )
+    ) or (
+        "satisfied" in text
+        and any(word in text for word in ("not", "un", "no", "don't", "do not"))
+    ) or (
+        "satisfied" in text and "feel" in text and "not" in text
+    )
+    asks_agent = any(
+        phrase in text
+        for phrase in (
+            "human", "agent", "person", "speak to", "speak with", "talk to",
+            "talk with", "representative", "real person", "staff", "employee",
+            "manager", "supervisor", "someone", "somebody", "help me with",
+        )
+    )
+
+    if dissatisfied or asks_agent:
+        return {
+            "reply": (
+                "I'm sorry this hasn't helped. I can pass you to a NorthStar "
+                "agent. Choose Talk to an agent and share your name, email and "
+                "what you need; a staff member will review your request. You "
+                "can also email northstarconsultantske@gmail.com or call "
+                "+254 701 076 202."
+            ),
+            "actions": [agent, book, contact],
+            "handoff_recommended": True,
+        }
+
+    if any(word in text for word in ("thank", "thanks", "that helped", "satisfied", "great")):
+        return {
+            "reply": "You're welcome. If you need anything else, ask away or contact a NorthStar agent.",
+            "actions": [book, agent],
+            "handoff_recommended": False,
+        }
+
+    if any(word in text for word in ("book", "booking", "consultation", "appointment", "schedule", "meeting", "discovery call")):
+        return {
+            "reply": (
+                "You can book a 30-minute consultation. The form asks for "
+                "your name, email, what is not working, service interest, "
+                "and permission to respond; organisation is optional. "
+                "Choose Book a consultation below."
+            ),
+            "actions": [book, agent],
+            "handoff_recommended": False,
+        }
+
+    if any(word in text for word in ("price", "pricing", "cost", "quote", "fee", "fees", "how much", "budget", "proposal")):
+        return {
+            "reply": (
+                "Public prices are not listed because scope affects the "
+                "recommendation. A diagnostic can clarify priorities and a "
+                "fixed-scope proposal follows if NorthStar can help. Book a "
+                "consultation or share details with an agent."
+            ),
+            "actions": [book, agent, services],
+            "handoff_recommended": False,
+        }
+
+    if any(word in text for word in ("what services", "services", "what do you offer", "what can you help", "procurement strategy", "sourcing", "tender", "supplier", "contract", "spend analytics", "compliance", "governance", "training")):
+        return {
+            "reply": (
+                "NorthStar offers procurement strategy and diagnostics, "
+                "strategic sourcing and tendering, contract and supplier "
+                "management, spend analytics, compliance/governance/risk, "
+                "and capability building and training. Suggested next steps "
+                "are available on the services page; a discovery call can "
+                "narrow what fits."
+            ),
+            "actions": [services, book, agent],
+            "handoff_recommended": False,
+        }
+
+    if any(word in text for word in ("contact", "email", "phone", "call", "whatsapp", "location", "office", "where are you")):
+        return {
+            "reply": (
+                "Email NorthStar at northstarconsultantske@gmail.com or "
+                "call +254 701 076 202. The business is based in Nairobi, "
+                "Kenya, working remotely and in person. You can also send "
+                "an enquiry through the booking form."
+            ),
+            "actions": [contact, book, agent],
+            "handoff_recommended": False,
+        }
+
+    if any(word in text for word in ("customer login", "customer portal", "my enquiry", "my enquiries", "track", "status")) or (
+        "login" in text and "employee" not in text and "admin" not in text
+    ):
+        return {
+            "reply": (
+                "Customers can register or sign in at /register and /login "
+                "with a unique username, registered email and password. "
+                "Sign in with either username or email. Your portal shows "
+                "your enquiries and status updates; you can also change "
+                "your password."
+            ),
+            "actions": [customer, book, agent],
+            "handoff_recommended": False,
+        }
+
+    if any(word in text for word in ("employee", "staff")) and any(word in text for word in ("login", "register", "portal", "sign in")):
+        return {
+            "reply": (
+                "Employees use /employee/register or /employee/login. "
+                "Registration is invite-gated and requires a unique username, "
+                "email, password and invite code. Employees can update "
+                "enquiries, use filters and export CSV, and change password."
+            ),
+            "actions": [{"label": "Employee login", "href": "/employee/login"}, agent],
+            "handoff_recommended": False,
+        }
+
+    if "admin" in text or "monitor" in text:
+        return {
+            "reply": (
+                "Admin is at /admin for signed-in employee-role accounts. "
+                "It shows customer and employee portal activity, recent "
+                "events, enquiries, status changes, filters, CSV export, "
+                "and chat handoffs. Customer accounts cannot access it."
+            ),
+            "actions": [agent, book],
+            "handoff_recommended": False,
+        }
+
+    if any(word in text for word in ("hello", "hi", "hey", "good morning", "good afternoon", "good evening")):
+        return {
+            "reply": "Hi. Ask me about NorthStar services, booking, contact details, your enquiry, or a human agent.",
+            "actions": [book, services, agent],
+            "handoff_recommended": False,
+        }
+
+    return {
+        "reply": (
+            "I can help with NorthStar services, procurement advice, booking, "
+            "contact details and portal navigation. If this needs a detailed "
+            "answer, share a little more context or send your question to a "
+            "NorthStar agent."
+        ),
+        "actions": [book, agent, services],
+        "handoff_recommended": False,
+    }
+
+
 def _register_account(
     payload: RegisterIn, request: Request, portal: str
 ) -> JSONResponse:
@@ -1300,6 +1561,17 @@ def _register_account(
                 detail="That account could not be created.",
             ) from exc
         user_id = cursor.lastrowid
+        record_activity(
+            conn,
+            event_type="registration",
+            summary=f"{username} created a {role} account",
+            portal=role,
+            user_id=user_id,
+            actor=username,
+            role=role,
+            entity_type="user",
+            entity_id=user_id,
+        )
 
     user_payload = {
         "id": user_id,
@@ -1418,6 +1690,20 @@ def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONRespo
             "UPDATE users SET last_login = ? WHERE id = ?",
             (datetime.now(timezone.utc).isoformat(timespec="seconds"), row["id"]),
         )
+        record_activity(
+            conn,
+            event_type="login",
+            summary=(
+                (row["username"] or row["email"] or row["phone"] or "user")
+                + " signed in"
+            ),
+            portal=row["role"],
+            user_id=row["id"],
+            actor=row["username"] or row["email"] or row["phone"] or "user",
+            role=row["role"],
+            entity_type="user",
+            entity_id=row["id"],
+        )
 
     token = make_session_token(row["id"], row["role"])
     max_age = SESSION_MAX_AGE if payload.remember else None
@@ -1528,6 +1814,20 @@ def otp_verify(payload: OtpVerifyIn, request: Request):
             "UPDATE users SET last_login = ? WHERE id = ?",
             (_iso(now), user["id"]),
         )
+        record_activity(
+            conn,
+            event_type="login",
+            summary=(
+                (user["username"] or user["email"] or user["phone"] or "user")
+                + " signed in"
+            ),
+            portal=user["role"],
+            user_id=user["id"],
+            actor=user["username"] or user["email"] or user["phone"] or "user",
+            role=user["role"],
+            entity_type="user",
+            entity_id=user["id"],
+        )
 
     token = make_session_token(user["id"], user["role"])
     max_age = SESSION_MAX_AGE if payload.remember else None
@@ -1618,7 +1918,23 @@ def otp_resend(payload: OtpResendIn, request: Request):
 
 
 @app.post("/api/auth/logout")
-def logout(response: Response):
+def logout(request: Request):
+    user = get_current_user(request)
+    if user:
+        actor = user.get("username") or user.get("email") or user.get("phone") or "user"
+        role = user.get("role") or "customer"
+        with connect() as conn:
+            record_activity(
+                conn,
+                event_type="logout",
+                summary=actor + " signed out",
+                portal=role,
+                user_id=user["id"],
+                actor=actor,
+                role=role,
+                entity_type="user",
+                entity_id=user["id"],
+            )
     response = JSONResponse(content={"ok": True})
     response.delete_cookie(SESSION_COOKIE, path="/")
     return response
@@ -1663,10 +1979,273 @@ def change_password(payload: PasswordChangeIn, request: Request):
             "UPDATE users SET password_hash = ? WHERE id = ?",
             (hash_password(payload.new_password), user["id"]),
         )
+        actor = user.get("username") or user.get("email") or user.get("phone") or "user"
+        record_activity(
+            conn,
+            event_type="password_change",
+            summary=actor + " changed their password",
+            portal=user["role"],
+            user_id=user["id"],
+            actor=actor,
+            role=user["role"],
+            entity_type="user",
+            entity_id=user["id"],
+        )
     print(f"[northstar] Password changed for user #{user['id']}")
     return {
         "ok": True,
         "message": "Your password has been updated.",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Live bot chat
+# ---------------------------------------------------------------------------
+
+
+@app.post("/api/chat")
+def chat(payload: ChatIn, request: Request) -> dict[str, object]:
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+    client_ip = get_client_ip(request)
+    if not chat_limiter.allow(client_ip):
+        raise HTTPException(status_code=429, detail="Too many chat messages. Please try again shortly.")
+
+    message = payload.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Type a message first.")
+
+    answer = chat_reply(message)
+    user = get_current_user(request)
+    actor = (
+        user.get("username") or user.get("email") or user.get("phone") or "Visitor"
+        if user
+        else "Visitor"
+    )
+    portal = user.get("role") or "customer" if user else "customer"
+    with connect() as conn:
+        record_activity(
+            conn,
+            event_type="chat_message",
+            summary="Chat inquiry: " + message[:180],
+            portal=portal,
+            user_id=user["id"] if user else None,
+            actor=actor,
+            role=user["role"] if user else "anonymous",
+            entity_type="chat",
+        )
+    return {"ok": True, **answer}
+
+
+@app.post("/api/chat/handoff", status_code=status.HTTP_201_CREATED)
+def chat_handoff(payload: ChatHandoffIn, request: Request):
+    """Turn an unsatisfied bot conversation into a human-staff enquiry."""
+    transcript = (payload.transcript or "").strip()
+    message = payload.message.strip()
+    if transcript:
+        message += "\n\nRecent chat transcript:\n" + transcript[-3000:]
+    message = message[:MAX_MESSAGE]
+
+    enquiry = EnquiryIn(
+        name=payload.name,
+        email=payload.email,
+        organisation=None,
+        service="Human agent request",
+        message=message,
+        consent=payload.consent,
+    )
+    response = create_enquiry(request, enquiry)
+    if response.status_code != 201:
+        return response
+
+    entity_id = None
+    try:
+        entity_id = json.loads(response.body.decode("utf-8")).get("id")
+    except (ValueError, UnicodeDecodeError):
+        pass
+
+    user = get_current_user(request)
+    actor = payload.name
+    role = user["role"] if user else "anonymous"
+    portal = user["role"] if user else "customer"
+    with connect() as conn:
+        record_activity(
+            conn,
+            event_type="chat_handoff",
+            summary=payload.name + " asked for a human agent",
+            portal=portal,
+            user_id=user["id"] if user else None,
+            actor=actor,
+            role=role,
+            entity_type="enquiry",
+            entity_id=entity_id,
+        )
+    return response
+
+
+# ---------------------------------------------------------------------------
+# Admin overview
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/admin/overview")
+def admin_overview(
+    _user: dict = Depends(require_role(("employee",))),
+) -> dict[str, object]:
+    """Monitor customer + employee portals and recent activity (staff only)."""
+    now = datetime.now(timezone.utc)
+    today = now.isoformat(timespec="seconds")
+    today_date = today[:10]
+
+    def scalar(conn: sqlite3.Connection, sql: str, params=()) -> int:
+        row = conn.execute(sql, params).fetchone()
+        if not row or row[0] is None:
+            return 0
+        return int(row[0])
+
+    with connect() as conn:
+        customers = [
+            dict(row)
+            for row in conn.execute(
+                """
+                SELECT u.id, u.username, u.email, u.role, u.is_active,
+                       u.created_at, u.last_login,
+                       COUNT(e.id) AS enquiries_count,
+                       MAX(e.created_at) AS last_enquiry_at,
+                       (SELECT MAX(a.created_at)
+                        FROM activity_log a
+                        WHERE a.user_id = u.id) AS last_activity_at
+                FROM users u
+                LEFT JOIN enquiries e ON e.user_id = u.id
+                WHERE u.role = 'customer'
+                GROUP BY u.id
+                ORDER BY datetime(u.created_at) DESC, u.id DESC
+                LIMIT 100
+                """
+            ).fetchall()
+        ]
+        employees = [
+            dict(row)
+            for row in conn.execute(
+                """
+                SELECT u.id, u.username, u.email, u.role, u.is_active,
+                       u.created_at, u.last_login,
+                       (SELECT MAX(a.created_at)
+                        FROM activity_log a
+                        WHERE a.user_id = u.id) AS last_activity_at
+                FROM users u
+                WHERE u.role = 'employee'
+                ORDER BY datetime(u.created_at) DESC, u.id DESC
+                LIMIT 100
+                """
+            ).fetchall()
+        ]
+        recent_activity = [
+            dict(row)
+            for row in conn.execute(
+                """
+                SELECT id, created_at, user_id, actor, role, portal,
+                       event_type, summary, entity_type, entity_id
+                FROM activity_log
+                ORDER BY datetime(created_at) DESC, id DESC
+                LIMIT 50
+                """
+            ).fetchall()
+        ]
+
+        total_customers = scalar(
+            conn, "SELECT COUNT(*) FROM users WHERE role = 'customer'"
+        )
+        total_employees = scalar(
+            conn, "SELECT COUNT(*) FROM users WHERE role = 'employee'"
+        )
+        active_customers = scalar(
+            conn,
+            "SELECT COUNT(*) FROM users "
+            "WHERE role = 'customer' AND is_active = 1",
+        )
+        active_employees = scalar(
+            conn,
+            "SELECT COUNT(*) FROM users "
+            "WHERE role = 'employee' AND is_active = 1",
+        )
+        registered_today = scalar(
+            conn,
+            "SELECT COUNT(*) FROM users WHERE substr(created_at,1,10) = ?",
+            (today_date,),
+        )
+        customers_registered_today = scalar(
+            conn,
+            "SELECT COUNT(*) FROM users "
+            "WHERE role = 'customer' AND substr(created_at,1,10) = ?",
+            (today_date,),
+        )
+        employees_registered_today = scalar(
+            conn,
+            "SELECT COUNT(*) FROM users "
+            "WHERE role = 'employee' AND substr(created_at,1,10) = ?",
+            (today_date,),
+        )
+        active_today = scalar(
+            conn,
+            "SELECT COUNT(DISTINCT user_id) FROM activity_log "
+            "WHERE user_id IS NOT NULL AND substr(created_at,1,10) = ?",
+            (today_date,),
+        )
+        customers_with_enquiries = scalar(
+            conn,
+            "SELECT COUNT(DISTINCT user_id) FROM enquiries "
+            "WHERE user_id IS NOT NULL",
+        )
+
+        total = scalar(conn, "SELECT COUNT(*) FROM enquiries")
+        new = scalar(conn, "SELECT COUNT(*) FROM enquiries WHERE status='new'")
+        contacted = scalar(
+            conn, "SELECT COUNT(*) FROM enquiries WHERE status='contacted'"
+        )
+        closed = scalar(
+            conn, "SELECT COUNT(*) FROM enquiries WHERE status='closed'"
+        )
+        enquiries_today = scalar(
+            conn,
+            "SELECT COUNT(*) FROM enquiries WHERE substr(created_at,1,10) = ?",
+            (today_date,),
+        )
+        chat_messages = scalar(
+            conn,
+            "SELECT COUNT(*) FROM activity_log WHERE event_type='chat_message'",
+        )
+        chat_handoffs = scalar(
+            conn,
+            "SELECT COUNT(*) FROM activity_log WHERE event_type='chat_handoff'",
+        )
+
+    stats = {
+        "customers": total_customers,
+        "employees": total_employees,
+        "total_users": total_customers + total_employees,
+        "active_customers": active_customers,
+        "active_employees": active_employees,
+        "registered_today": registered_today,
+        "customers_registered_today": customers_registered_today,
+        "employees_registered_today": employees_registered_today,
+        "active_today": active_today,
+        "customers_with_enquiries": customers_with_enquiries,
+        "total": total,
+        "new": new,
+        "contacted": contacted,
+        "closed": closed,
+        "enquiries_today": enquiries_today,
+        "chat_messages": chat_messages,
+        "chat_handoffs": chat_handoffs,
+    }
+    return {
+        "ok": True,
+        "generated_at": today,
+        "stats": stats,
+        "customers": customers,
+        "employees": employees,
+        "recent_activity": recent_activity,
     }
 
 
@@ -1716,6 +2295,20 @@ def create_enquiry(request: Request, payload: EnquiryIn = Body(...)) -> JSONResp
             ),
         )
         enquiry_id = cursor.lastrowid
+        record_activity(
+            conn,
+            event_type="consultation_submitted",
+            summary=(
+                f"{payload.name} requested "
+                f"{payload.service or 'a consultation'}"
+            ),
+            portal=user["role"] if user else "customer",
+            user_id=user_id,
+            actor=user["username"] if user else payload.name,
+            role=user["role"] if user else "anonymous",
+            entity_type="enquiry",
+            entity_id=enquiry_id,
+        )
 
     print(f"[northstar] New enquiry #{enquiry_id} from {payload.email}")
     try:
@@ -1822,6 +2415,17 @@ def update_enquiry(
         )
         if cursor.rowcount == 0:
             raise HTTPException(status_code=404, detail="Enquiry not found.")
+        record_activity(
+            conn,
+            event_type="status_updated",
+            summary=f"Enquiry #{enquiry_id} marked {payload.status}",
+            portal="employee",
+            user_id=user["id"],
+            actor=user.get("username") or user.get("email") or "employee",
+            role=user["role"],
+            entity_type="enquiry",
+            entity_id=enquiry_id,
+        )
     return {"ok": True, "id": enquiry_id, "status": payload.status}
 
 
