@@ -410,6 +410,14 @@
         );
         return;
       }
+      if (!document.getElementById("register-terms").checked) {
+        NS.showFormStatus(
+          "register",
+          "Accept the Terms and Conditions and Privacy Policy to create an account.",
+          "error"
+        );
+        return;
+      }
 
       NS.setBtnBusy(registerBtn, true);
 
