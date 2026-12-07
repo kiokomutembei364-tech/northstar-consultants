@@ -173,6 +173,13 @@ SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
 SMTP_FROM = os.environ.get("SMTP_FROM", "").strip() or SMTP_USER
 SMTP_SECURITY = os.environ.get("SMTP_SECURITY", "").strip().lower()
 
+# Where new consultation requests are emailed. This is the address shown on
+# the website, and can be overridden without a code change.
+NOTIFY_EMAIL = (
+    os.environ.get("NOTIFY_EMAIL", "").strip()
+    or "northstarconsultantske@gmail.com"
+)
+
 TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID", "").strip()
 TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
 TWILIO_FROM_NUMBER = os.environ.get("TWILIO_FROM_NUMBER", "").strip()
@@ -815,6 +822,13 @@ def _send_email_otp(destination: str, code: str, portal: str) -> None:
             "someone may know your password - change it and contact NorthStar.\n"
         )
     )
+    _deliver_email(message)
+
+
+def _deliver_email(message: EmailMessage) -> None:
+    """Send a prepared email through the configured SMTP relay."""
+    if not email_configured():
+        raise RuntimeError("Email delivery is not configured.")
     security = SMTP_SECURITY or ("ssl" if SMTP_PORT == 465 else "starttls")
     if security == "ssl":
         smtp = smtplib.SMTP_SSL(
@@ -838,6 +852,46 @@ def _send_email_otp(destination: str, code: str, portal: str) -> None:
             smtp.quit()
         except Exception:
             pass
+
+
+def _send_enquiry_notification(
+    enquiry_id: int,
+    name: str,
+    email: str,
+    organisation: str | None,
+    service: str | None,
+    message: str,
+    created_at: str,
+) -> None:
+    """Email the business inbox when a consultation request arrives."""
+    if not email_configured():
+        print(
+            "[northstar] Enquiry notification skipped: "
+            "email delivery is not configured."
+        )
+        return
+    safe_name = re.sub(r"[\r\n]+", " ", name).strip()[:80]
+    notification = EmailMessage()
+    notification["Subject"] = f"New consultation request from {safe_name}"
+    notification["From"] = SMTP_FROM
+    notification["To"] = NOTIFY_EMAIL
+    notification["Reply-To"] = email
+    notification.set_content(
+        f"""New consultation request #{enquiry_id}
+
+Name:         {name}
+Email:        {email}
+Organisation: {organisation or "-"}
+Service:      {service or "-"}
+Received:     {created_at}
+
+Message:
+{message}
+
+Reply directly to this email to reach the client.
+"""
+    )
+    _deliver_email(notification)
 
 
 def _send_sms_otp(destination: str, code: str, portal: str) -> None:
@@ -1494,6 +1548,21 @@ def create_enquiry(request: Request, payload: EnquiryIn = Body(...)) -> JSONResp
         enquiry_id = cursor.lastrowid
 
     print(f"[northstar] New enquiry #{enquiry_id} from {payload.email}")
+    try:
+        _send_enquiry_notification(
+            enquiry_id,
+            payload.name,
+            str(payload.email),
+            payload.organisation,
+            payload.service,
+            payload.message,
+            created_at,
+        )
+    except Exception as exc:
+        # A delivery failure must not lose the enquiry itself.
+        print(
+            f"[northstar] Enquiry notification failed for #{enquiry_id}: {exc}"
+        )
     return JSONResponse(
         status_code=201,
         content={
