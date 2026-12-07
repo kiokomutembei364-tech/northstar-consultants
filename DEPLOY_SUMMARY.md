@@ -19,6 +19,40 @@ Render service: `srv-dc9k2rfavr4c73d2ijug`
 | `509a2ee` | Split customer and employee portals into separate pages and endpoints |
 | `d9bcce9` | Add two-step login codes (email/SMS OTP), role-locked portals, code resend/expiry/attempt limits |
 | `1186b43` | Make Terms and Conditions and Privacy Policy links explicit on all auth pages |
+| `d0d134a` | Add username sign-in, customer portal isolation, clickable consent, update contact email |
+| `312c2dc` | Fix employee register username lookup; customer login copy is username-first; nav auth links synced |
+| `96f37ed` | Remove optional email/phone fields from customer and employee registration |
+| `00199f3` | Email new consultation requests to the website inbox |
+| `5f029c3` | Send consultation emails through Resend HTTPS API (Render blocks SMTP) |
+| `eac5264` | Send identifying headers to Resend so Cloudflare accepts API requests |
+| `1a716c6` | Require account email + username, sign in by username or email, add password changes, show portal names, suggest free usernames, and link booking CTAs to `/contact#book` |
+
+### Account creation, names, and passwords
+
+Customer and employee registration requires a **unique username**, a **unique
+email address**, and a password (minimum 6 characters); email and username are no
+longer optional. Sign-in accepts **either username or email**, plus password.
+Email address verification by a confirmation link is not part of this flow.
+
+Both portals greet the signed-in person by username (falling back to a legacy
+email/phone identifier) rather than an empty value. Customer and employee
+account holders can change their password at **`/account/password`** by entering
+the current and new password; the page is session-guarded. Links are available
+from customer, employee, and admin portals.
+
+When a username collides, registration explains that it is taken and offers
+available one-click alternatives. When an email collides, registration explains
+that it is already registered and offers sign-in or a different address. Form
+buttons return to their normal label (for example **Sign in** / **Create
+account**), not a stuck “Working…” state; the button is disabled only while the
+request is in progress.
+
+### Consultation booking shortcut
+
+Consultation CTAs (“Book a consultation” / “Book a discovery call”) go directly
+to **`/contact#book`**, scrolling to the booking form. The customer portal’s
+“New enquiry” and empty-state actions use the same destination. The form itself
+has `id="book"`.
 
 ## Separate portals
 
@@ -105,9 +139,44 @@ use SMS. If email delivery fails, the app falls back to SMS when configured.
 - Browser OTP E2E (local server with fake sender): password step → code panel →
   wrong-code error → correct code → customer dashboard; employee portal +
   resend → employee dashboard → admin portal
+- Verified on `1a716c6`: offline FastAPI suite **86/86**, focused
+  account-feature suite **22/22**, full live production smoke checks, and Resend
+  payload checks passed. Live checks covered registration with required email +
+  username, username/email login, wrong-role guards, consultation submission,
+  password fields, password change (old rejected / new accepted), booking shortcuts,
+  duplicate username suggestions, duplicate email sign-in guidance, and email
+  notification payload construction.
+- Verified live on `1a716c6`: Render auto-deploy **Deploy succeeded**; public
+  home, registration, login, contact, and booking routes return 200.
+
 - Live deployment `d9bcce9` verified: both portal pages load the code panel,
   customer registration/sign-in work with OTP dormant, OTP endpoint rejects
   requests while disabled, employee registration shows the invite field
+
+## Consultation email notifications
+
+Every consultation/enquiry submission sends an email to
+`northstarconsultantske@gmail.com` (override with `NOTIFY_EMAIL`). The client's
+address is set as `Reply-To`, so replying goes straight to them. Delivery
+failures are logged and never lose the enquiry.
+
+Render blocks outbound SMTP ports (25/465/587), so production uses Resend over
+HTTPS:
+
+1. Create a free account at https://resend.com using the business email.
+2. Create an API key with sending access.
+3. Add it to Render as `RESEND_API_KEY` (secret), then redeploy.
+
+Optional env vars: `EMAIL_FROM` (default
+`NorthStar Website <onboarding@resend.dev>`) and `NOTIFY_EMAIL`. With the
+`onboarding@resend.dev` sender, Resend only delivers to the Resend account
+owner's address; verify a domain to email other recipients. SMTP remains as a
+fallback for environments that allow it.
+
+Verified live on `eac5264`: submitting an enquiry logs
+`Enquiry notification sent to northstarconsultantske@gmail.com.` and Resend
+accepts the message. Check the spam folder the first time and mark it "not
+spam".
 
 ## Important limitation: data persistence
 
