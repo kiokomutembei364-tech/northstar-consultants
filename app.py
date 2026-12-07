@@ -881,6 +881,8 @@ def _deliver_via_resend(message: EmailMessage) -> None:
         headers={
             "Authorization": f"Bearer {RESEND_API_KEY}",
             "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "NorthStarWebsite/1.0",
         },
         method="POST",
     )
