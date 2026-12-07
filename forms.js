@@ -326,9 +326,12 @@
           : "register-username";
       var usernameInput = document.getElementById(usernameFieldId);
       var username = ((usernameInput || document.getElementById("register-username")).value || "").trim();
-      var email = document.getElementById("register-email").value.trim();
-      var cc = document.getElementById("register-cc") ? document.getElementById("register-cc").value : "";
-      var phoneRaw = document.getElementById("register-phone").value.trim();
+      var emailInput = document.getElementById("register-email");
+      var email = emailInput ? emailInput.value.trim() : "";
+      var ccSelect = document.getElementById("register-cc");
+      var cc = ccSelect ? ccSelect.value : "";
+      var phoneInput = document.getElementById("register-phone");
+      var phoneRaw = phoneInput ? phoneInput.value.trim() : "";
       var phone = phoneRaw ? cc + phoneRaw.replace(/^\+/, "") : null;
       var password = document.getElementById("register-password").value;
 

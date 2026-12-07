@@ -54,7 +54,7 @@
           <form class="form-card" id="register-form" data-portal="employee" data-endpoint="/api/auth/employee/register" novalidate>
             <h2 style="font-size: clamp(1.5rem, 2.6vw, 1.9rem); margin-bottom: 0.5rem;">Create employee account</h2>
             <p class="form-note mb-4" style="font-size: 0.9rem;">
-              Choose a unique username and password. Email or phone number is optional for contact and booking updates. Password must be at least 6 characters.
+              Choose a unique username and password. Password must be at least 6 characters.
             </p>
 
             <div class="form-grid">
@@ -68,37 +68,6 @@
                 <label for="register-employee-username">Username <span>*</span></label>
                 <input id="register-employee-username" name="username" type="text" autocomplete="username" required minlength="3" maxlength="30" placeholder="Choose a username (3–30 characters)">
                 <p class="form-note" style="margin-top: 0.25rem;">Letters, numbers, dots, underscores or hyphens. Must be unique.</p>
-              </div>
-
-              <div class="field field--full">
-                <label for="register-email">Work email address <span>(optional)</span></label>
-                <input id="register-email" name="email" type="email" placeholder="you@example.com">
-                <p class="form-note" style="margin-top: 0.25rem;">Optional — used for replies and booking updates.</p>
-              </div>
-
-              <div class="field field--full">
-                <label for="register-phone">Phone number <span>(optional)</span></label>
-                <div class="input-wrap" style="position: relative;">
-                  <select id="register-cc" style="position: absolute; left: 0; top: 0; bottom: 0; width: 90px; border-radius: 10px 0 0 10px; border-right: 0; padding: 0.8rem 0.6rem; font: inherit; font-size: 0.9375rem; appearance: none; background: var(--paper);">
-                    <option value="+1">+1 USA &amp; Canada</option>
-                    <option value="+254">+254 Kenya</option>
-                    <option value="+44">+44 UK</option>
-                    <option value="+27">+27 South Africa</option>
-                    <option value="+91">+91 India</option>
-                    <option value="+61">+61 Australia</option>
-                    <option value="+81">+81 Japan</option>
-                    <option value="+49">+49 Germany</option>
-                    <option value="+33">+33 France</option>
-                    <option value="+86">+86 China</option>
-                    <option value="+55">+55 Brazil</option>
-                    <option value="+234">+234 Nigeria</option>
-                    <option value="+20">+20 Egypt</option>
-                    <option value="+52">+52 Mexico</option>
-                    <option value="+971">+971 UAE</option>
-                    <option value="+1">+1 Other</option>
-                  </select>
-                  <input id="register-phone" name="phone" type="tel" placeholder="Enter number" style="width: 100%; padding-left: 100px;">
-                </div>
               </div>
 
               <div class="field field--full">
