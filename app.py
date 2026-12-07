@@ -173,6 +173,15 @@ SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
 SMTP_FROM = os.environ.get("SMTP_FROM", "").strip() or SMTP_USER
 SMTP_SECURITY = os.environ.get("SMTP_SECURITY", "").strip().lower()
 
+# HTTPS email delivery. Render blocks outbound SMTP ports, so the recommended
+# production path is an API-based sender such as Resend.
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "").strip()
+EMAIL_FROM = (
+    os.environ.get("EMAIL_FROM", "").strip()
+    or os.environ.get("SMTP_FROM", "").strip()
+    or "NorthStar Website <onboarding@resend.dev>"
+)
+
 # Where new consultation requests are emailed. This is the address shown on
 # the website, and can be overridden without a code change.
 NOTIFY_EMAIL = (
@@ -192,7 +201,7 @@ AFRICASTALKING_FROM = os.environ.get("AFRICASTALKING_FROM", "").strip()
 
 
 def email_configured() -> bool:
-    return bool(SMTP_HOST and SMTP_FROM)
+    return bool(RESEND_API_KEY or (SMTP_HOST and SMTP_FROM))
 
 
 def sms_configured() -> bool:
@@ -826,7 +835,10 @@ def _send_email_otp(destination: str, code: str, portal: str) -> None:
 
 
 def _deliver_email(message: EmailMessage) -> None:
-    """Send a prepared email through the configured SMTP relay."""
+    """Send a prepared email via Resend (HTTPS) or the configured SMTP relay."""
+    if RESEND_API_KEY:
+        _deliver_via_resend(message)
+        return
     if not email_configured():
         raise RuntimeError("Email delivery is not configured.")
     security = SMTP_SECURITY or ("ssl" if SMTP_PORT == 465 else "starttls")
@@ -852,6 +864,35 @@ def _deliver_email(message: EmailMessage) -> None:
             smtp.quit()
         except Exception:
             pass
+
+
+def _deliver_via_resend(message: EmailMessage) -> None:
+    payload = {
+        "from": EMAIL_FROM,
+        "to": [message["To"]],
+        "subject": message["Subject"],
+        "text": message.get_content(),
+    }
+    if message["Reply-To"]:
+        payload["reply_to"] = message["Reply-To"]
+    request = UrlRequest(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {RESEND_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=15) as response:
+            if response.status >= 300:
+                raise RuntimeError(
+                    f"Resend returned HTTP {response.status}."
+                )
+    except HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:300]
+        raise RuntimeError(f"Resend rejected the email: {detail}") from exc
 
 
 def _send_enquiry_notification(
@@ -892,6 +933,7 @@ Reply directly to this email to reach the client.
 """
     )
     _deliver_email(notification)
+    print(f"[northstar] Enquiry notification sent to {NOTIFY_EMAIL}.")
 
 
 def _send_sms_otp(destination: str, code: str, portal: str) -> None:
