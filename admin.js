@@ -226,10 +226,18 @@
         headers: { Accept: "application/json" }
       });
       if (!response.ok) {
-        window.location.href = "/login?next=/admin";
+        window.location.href = "/employee/login?next=/admin";
         return false;
       }
       var data = await response.json();
+      if (data.user && data.user.role === "customer") {
+        window.location.href = "/dashboard/customer";
+        return false;
+      }
+      if (!data.user || data.user.role !== "employee") {
+        window.location.href = "/employee/login?next=/admin";
+        return false;
+      }
       if (greetingEl && data.user) {
         var displayName =
           data.user.username || data.user.email || data.user.phone || "there";
@@ -238,7 +246,7 @@
       }
       return true;
     } catch (_) {
-      window.location.href = "/login?next=/admin";
+      window.location.href = "/employee/login?next=/admin";
       return false;
     }
   }
@@ -253,7 +261,7 @@
       } catch (_) {
         /* ignore network errors while signing out */
       }
-      window.location.href = "/login";
+      window.location.href = "/employee/login";
     });
   }
 

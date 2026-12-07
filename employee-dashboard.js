@@ -41,10 +41,18 @@
       var me = await NS.api("/auth/me");
       var json = await me.json();
       if (!json.ok) {
-        window.location.href = "/login?next=/dashboard/employee";
+        window.location.href = "/employee/login?next=/dashboard/employee";
         return;
       }
       var user = json.user;
+      if (user.role === "customer") {
+        window.location.href = "/dashboard/customer";
+        return;
+      }
+      if (user.role !== "employee") {
+        window.location.href = "/employee/login?next=/dashboard/employee";
+        return;
+      }
       var displayName = user.username || user.email || user.phone || "there";
       greetingEl.textContent = "Hi, " + displayName;
       greetingEl.title = user.email || "";
@@ -196,7 +204,7 @@
     try {
       await NS.api("/auth/logout", { method: "POST" });
     } catch (_) {}
-    window.location.href = "/login";
+    window.location.href = "/employee/login";
   });
 
   load();
