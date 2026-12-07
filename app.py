@@ -382,6 +382,34 @@ def unique_username(conn: sqlite3.Connection, base: str) -> str:
     )
 
 
+def username_suggestions(
+    conn: sqlite3.Connection, base: str | None, limit: int = 3
+) -> list[str]:
+    """Return a few available usernames close to *base*.
+
+    Used when a registration request collides with an existing username so
+    the form can offer a one-click alternative instead of a dead end.
+    """
+    base = (base or "user").strip().lower().strip("._-")
+    base = re.sub(r"[^a-z0-9._-]+", "", base) or "user"
+    if len(base) < 3:
+        base = "user" + base
+    suggestions: list[str] = []
+    for suffix in ("1", "2", "3", "4", "5"):
+        candidate = base[: 30 - len(suffix)].rstrip("._-") + suffix
+        if candidate in suggestions or candidate == base:
+            continue
+        row = conn.execute(
+            "SELECT 1 FROM users WHERE username = ?", (candidate,)
+        ).fetchone()
+        if row:
+            continue
+        suggestions.append(candidate)
+        if len(suggestions) >= limit:
+            break
+    return suggestions
+
+
 def _password_digest(password: str) -> bytes:
     """SHA-256 then base64 so bcrypt always gets a fixed 44-byte input.
 
@@ -535,7 +563,7 @@ def get_client_ip(request: Request) -> str:
 
 class RegisterIn(BaseModel):
     username: str | None = Field(default=None, max_length=30)
-    email: str | None = Field(default=None, max_length=254)
+    email: EmailStr | None = Field(default=None, max_length=254)
     phone: str | None = Field(default=None, max_length=32)
     country_code: str | None = Field(default=None, max_length=10)
     password: str = Field(min_length=6, max_length=128)
@@ -561,22 +589,21 @@ class RegisterIn(BaseModel):
             return None
         return normalise_username(text)
 
-    @field_validator("email", "phone", mode="before")
+    @field_validator("email", mode="before")
     @classmethod
-    def empty_to_none(cls, value):
+    def clean_email(cls, value):
         if value is None:
             return None
-        return value or None
+        text = str(value).strip()
+        return text or None
 
-    @field_validator("phone")
+    @field_validator("phone", mode="before")
     @classmethod
-    def normalise_phone(cls, value):
+    def clean_phone(cls, value):
         if value is None:
             return None
-        digits = re.sub(r"[^\d+]", "", value)
-        if not digits:
-            return None
-        return digits
+        digits = re.sub(r"[^\d+]", "", str(value))
+        return digits or None
 
     @field_validator("email")
     @classmethod
@@ -621,8 +648,13 @@ class LoginIn(BaseModel):
     def clean_identifier(cls, value: str) -> str:
         value = value.strip()
         if not value:
-            raise ValueError("Enter your username.")
+            raise ValueError("Enter your username or email address.")
         return value
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
 
 
 class StatusUpdate(BaseModel):
@@ -1147,41 +1179,73 @@ def _register_account(
 
     with connect() as conn:
         username = payload.username
-        if username:
-            existing_username = conn.execute(
-                "SELECT id FROM users WHERE username = ?", (username,)
-            ).fetchone()
-            if existing_username:
-                raise HTTPException(
-                    status_code=409,
-                    detail="That username is already taken. Choose another one.",
-                )
-        else:
-            # Compatibility for older clients that only sent an email/phone.
-            username = unique_username(
-                conn, username_base(payload.email, payload.phone)
-            )
-
-        existing_email = None
-        existing_phone = None
         email = payload.email
         phone = payload.phone
-        if email:
-            existing_email = conn.execute(
-                "SELECT id FROM users WHERE email = ?", (email,)
-            ).fetchone()
+
+        if not username:
+            raise HTTPException(
+                status_code=400,
+                detail="Choose a username. It is required to create an account.",
+            )
+        if not email:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Enter your email address. It is required to create an "
+                    "account."
+                ),
+            )
+
+        existing_username = conn.execute(
+            "SELECT id FROM users WHERE username = ? COLLATE NOCASE",
+            (username,),
+        ).fetchone()
+        if existing_username:
+            alternatives = username_suggestions(conn, username)
+            detail = "That username is already taken."
+            if alternatives:
+                detail += " Try one of the suggestions below."
+            else:
+                detail += " Choose another one."
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "ok": False,
+                    "detail": detail,
+                    "field": "username",
+                    "suggestions": alternatives,
+                },
+            )
+
+        existing_email = conn.execute(
+            "SELECT id FROM users WHERE email = ? COLLATE NOCASE", (email,)
+        ).fetchone()
+        if existing_email:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "ok": False,
+                    "detail": (
+                        "That email address is already registered. Sign in "
+                        "instead, or use a different email address."
+                    ),
+                    "field": "email",
+                },
+            )
+
         if phone:
             existing_phone = conn.execute(
                 "SELECT id FROM users WHERE phone = ?", (phone,)
             ).fetchone()
-        if existing_email:
-            raise HTTPException(
-                status_code=409, detail="Email already registered."
-            )
-        if existing_phone:
-            raise HTTPException(
-                status_code=409, detail="Phone number already registered."
-            )
+            if existing_phone:
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "ok": False,
+                        "detail": "That phone number is already registered.",
+                        "field": "phone",
+                    },
+                )
 
         created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         try:
@@ -1194,8 +1258,8 @@ def _register_account(
                 """,
                 (
                     username,
-                    payload.email,
-                    payload.phone,
+                    str(email),
+                    phone,
                     payload.country_code,
                     hash_password(payload.password),
                     role,
@@ -1205,21 +1269,51 @@ def _register_account(
         except sqlite3.IntegrityError as exc:
             message = str(exc)
             if "username" in message:
-                detail = "That username is already taken. Choose another one."
-            elif "email" in message:
-                detail = "Email already registered."
-            elif "phone" in message:
-                detail = "Phone number already registered."
-            else:
-                detail = "That account could not be created."
-            raise HTTPException(status_code=409, detail=detail) from exc
+                alternatives = username_suggestions(conn, username)
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "ok": False,
+                        "detail": (
+                            "That username is already taken. Choose another "
+                            "one."
+                        ),
+                        "field": "username",
+                        "suggestions": alternatives,
+                    },
+                )
+            if "email" in message:
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "ok": False,
+                        "detail": (
+                            "That email address is already registered. Sign "
+                            "in instead, or use a different email address."
+                        ),
+                        "field": "email",
+                    },
+                )
+            if "phone" in message:
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "ok": False,
+                        "detail": "That phone number is already registered.",
+                        "field": "phone",
+                    },
+                )
+            raise HTTPException(
+                status_code=409,
+                detail="That account could not be created.",
+            ) from exc
         user_id = cursor.lastrowid
 
     user_payload = {
         "id": user_id,
         "username": username,
-        "email": payload.email,
-        "phone": payload.phone,
+        "email": str(email),
+        "phone": phone,
         "role": role,
     }
 
@@ -1274,14 +1368,16 @@ def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONRespo
 
     identifier = payload.identifier.strip()
     with connect() as conn:
-        # Usernames are the primary sign-in identifier. Email and phone lookups
-        # remain for accounts created before usernames were introduced.
+        # Sign-in accepts the username or the registered email address.
+        # Phone lookups remain for accounts created before usernames existed.
         row = conn.execute(
-            "SELECT * FROM users WHERE username = ?", (identifier.lower(),)
+            "SELECT * FROM users WHERE username = ? COLLATE NOCASE",
+            (identifier,),
         ).fetchone()
-        if row is None and "@" in identifier:
+        if row is None:
             row = conn.execute(
-                "SELECT * FROM users WHERE email = ?", (identifier.lower(),)
+                "SELECT * FROM users WHERE email = ? COLLATE NOCASE",
+                (identifier,),
             ).fetchone()
         if row is None:
             # Try phone with country code normalisation
@@ -1544,6 +1640,44 @@ def me(request: Request) -> dict | None:
     return {"ok": True, "user": user}
 
 
+@app.post("/api/auth/password")
+def change_password(payload: PasswordChangeIn, request: Request):
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+    client_ip = get_client_ip(request)
+    if not auth_limiter.allow(client_ip):
+        raise HTTPException(status_code=429, detail="Too many requests.")
+
+    user = require_user(request)
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT password_hash FROM users WHERE id = ?", (user["id"],)
+        ).fetchone()
+    if not row or not verify_password(
+        payload.current_password, row["password_hash"]
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Your current password is not correct.",
+        )
+    if payload.current_password == payload.new_password:
+        raise HTTPException(
+            status_code=400,
+            detail="Your new password must be different from your current one.",
+        )
+
+    with connect() as conn:
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (hash_password(payload.new_password), user["id"]),
+        )
+    print(f"[northstar] Password changed for user #{user['id']}")
+    return {
+        "ok": True,
+        "message": "Your password has been updated.",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Enquiries API
 # ---------------------------------------------------------------------------
@@ -1738,6 +1872,21 @@ app.add_api_route(
 )
 
 
+@app.get("/account/password")
+def account_password_page(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(
+            url="/login?next=/account/password", status_code=302
+        )
+    return auth_page("account-password.html")
+
+
+@app.get("/change-password")
+def change_password_page():
+    return RedirectResponse(url="/account/password", status_code=302)
+
+
 @app.get("/employee")
 def employee_entry():
     return RedirectResponse(url="/employee/login", status_code=302)
@@ -1828,6 +1977,11 @@ def legacy_employee_login():
 @app.get("/employee-register.html")
 def legacy_employee_register():
     return RedirectResponse(url="/employee/register", status_code=302)
+
+
+@app.get("/account-password.html")
+def legacy_account_password():
+    return RedirectResponse(url="/account/password", status_code=302)
 
 
 app.mount(

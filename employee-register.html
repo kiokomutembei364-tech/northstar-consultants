@@ -54,7 +54,7 @@
           <form class="form-card" id="register-form" data-portal="employee" data-endpoint="/api/auth/employee/register" novalidate>
             <h2 style="font-size: clamp(1.5rem, 2.6vw, 1.9rem); margin-bottom: 0.5rem;">Create employee account</h2>
             <p class="form-note mb-4" style="font-size: 0.9rem;">
-              Choose a unique username and password. Password must be at least 6 characters.
+              Choose a unique username, add your email address and set a password. All three are required.
             </p>
 
             <div class="form-grid">
@@ -68,6 +68,12 @@
                 <label for="register-employee-username">Username <span>*</span></label>
                 <input id="register-employee-username" name="username" type="text" autocomplete="username" required minlength="3" maxlength="30" placeholder="Choose a username (3–30 characters)">
                 <p class="form-note" style="margin-top: 0.25rem;">Letters, numbers, dots, underscores or hyphens. Must be unique.</p>
+              </div>
+
+              <div class="field field--full">
+                <label for="register-email">Email address <span>*</span></label>
+                <input id="register-email" name="email" type="email" autocomplete="email" required maxlength="254" placeholder="you@northstar.co.ke">
+                <p class="form-note" style="margin-top: 0.25rem;">You can sign in with either your username or this email address.</p>
               </div>
 
               <div class="field field--full">

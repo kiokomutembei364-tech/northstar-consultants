@@ -50,7 +50,9 @@
         return;
       }
       var user = json.user;
-      greetingEl.textContent = "Signed in as " + (user.username || user.email || user.phone);
+      var displayName = user.username || user.email || user.phone || "there";
+      greetingEl.textContent = "Hi, " + displayName;
+      greetingEl.title = user.email || "";
 
       var list = await NS.api("/enquiries");
       var data = await list.json();

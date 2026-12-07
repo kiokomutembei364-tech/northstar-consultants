@@ -45,7 +45,9 @@
         return;
       }
       var user = json.user;
-      greetingEl.textContent = "Signed in as " + (user.username || user.email || user.phone);
+      var displayName = user.username || user.email || user.phone || "there";
+      greetingEl.textContent = "Hi, " + displayName;
+      greetingEl.title = user.email || "";
 
       var url = "/enquiries?limit=200";
       if (state.filter !== "all") url += "&status=" + encodeURIComponent(state.filter);

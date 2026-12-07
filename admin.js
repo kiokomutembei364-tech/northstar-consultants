@@ -231,8 +231,10 @@
       }
       var data = await response.json();
       if (greetingEl && data.user) {
-        greetingEl.textContent =
-          "Signed in as " + (data.user.username || data.user.email || data.user.phone);
+        var displayName =
+          data.user.username || data.user.email || data.user.phone || "there";
+        greetingEl.textContent = "Hi, " + displayName;
+        greetingEl.title = data.user.email || "";
       }
       return true;
     } catch (_) {

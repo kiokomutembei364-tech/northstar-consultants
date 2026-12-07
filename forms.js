@@ -116,7 +116,7 @@
       if (!identifierRaw) {
         NS.showFormStatus(
           "login",
-          "Enter your username.",
+          "Enter your username or email address.",
           "error"
         );
         return;
@@ -124,7 +124,7 @@
       if (identifierRaw.length < 3) {
         NS.showFormStatus(
           "login",
-          "Enter your username.",
+          "Enter your username or email address.",
           "error"
         );
         return;
@@ -316,6 +316,56 @@
       syncEmployeeCode();
     }
 
+    function showRegisterError(json, usernameInput) {
+      NS.showFormStatus(
+        "register",
+        NS.errorText(json, "Registration failed."),
+        "error"
+      );
+      var statusEl = document.getElementById("register-status");
+      if (!statusEl) return;
+
+      var suggestions = (json && json.suggestions) || [];
+      if (suggestions.length) {
+        var wrap = document.createElement("div");
+        wrap.style.marginTop = "0.6rem";
+        var label = document.createElement("span");
+        label.textContent = "Available usernames: ";
+        wrap.appendChild(label);
+        suggestions.forEach(function (name) {
+          var chip = document.createElement("button");
+          chip.type = "button";
+          chip.textContent = name;
+          chip.style.cssText =
+            "margin:0 0.35rem 0.35rem 0;padding:0.25rem 0.65rem;" +
+            "border:1px solid currentColor;border-radius:999px;" +
+            "background:transparent;color:inherit;font:inherit;" +
+            "cursor:pointer;";
+          chip.addEventListener("click", function () {
+            if (usernameInput) {
+              usernameInput.value = name;
+              usernameInput.focus();
+            }
+            NS.showFormStatus(
+              "register",
+              "Username changed to " + name + ". Submit again to create your account.",
+              "ok"
+            );
+          });
+          wrap.appendChild(chip);
+        });
+        statusEl.appendChild(wrap);
+      } else if (json && json.field === "email") {
+        var signIn = document.createElement("p");
+        signIn.style.margin = "0.5rem 0 0";
+        var link = document.createElement("a");
+        link.href = loginPath(registerPortal);
+        link.textContent = "Sign in to your existing account \u2192";
+        signIn.appendChild(link);
+        statusEl.appendChild(signIn);
+      }
+    }
+
     registerForm.addEventListener("submit", async function (event) {
       event.preventDefault();
       NS.clearFormStatus("register");
@@ -343,6 +393,15 @@
         );
         return;
       }
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        NS.showFormStatus(
+          "register",
+          "Enter your email address. It is required to create an account.",
+          "error"
+        );
+        if (emailInput) emailInput.focus();
+        return;
+      }
       if (password.length < 6) {
         NS.showFormStatus(
           "register",
@@ -357,7 +416,7 @@
       try {
         var payload = {
           username: username,
-          email: email || null,
+          email: email,
           phone: phone,
           country_code: phone ? cc : null,
           password: password,
@@ -384,11 +443,7 @@
             window.location.href = loginPath(registerPortal);
           }, 900);
         } else {
-          NS.showFormStatus(
-            "register",
-            NS.errorText(json, "Registration failed."),
-            "error"
-          );
+          showRegisterError(json, usernameInput);
         }
       } catch (_) {
         NS.showFormStatus("register", "Unable to reach the server.", "error");

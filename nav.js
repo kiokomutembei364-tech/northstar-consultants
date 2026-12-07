@@ -17,7 +17,17 @@
   function showUser(user) {
     if (guest) guest.style.display = "none";
     if (userBlock) userBlock.style.display = "flex";
-    if (nameEl) nameEl.textContent = "Hi, " + (user.email || user.phone);
+    if (nameEl) {
+      var displayName = user.username || user.email || user.phone || "there";
+      nameEl.textContent = "Hi, " + displayName;
+      nameEl.title = user.email || "";
+    }
+    var portalLink = userBlock
+      ? userBlock.querySelector('a[href^="/dashboard/"]')
+      : null;
+    if (portalLink) {
+      portalLink.href = "/dashboard/" + (user.role || "customer");
+    }
   }
 
   if (logoutBtn) {

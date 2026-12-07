@@ -58,9 +58,14 @@
 
   function setBtnBusy(btn, busy) {
     if (!btn) return;
-    btn.disabled = busy;
-    btn.innerHTML = busy ? "Working&hellip;" : btn.dataset.originalLabel || btn.innerHTML;
-    if (!btn.dataset.originalLabel) btn.dataset.originalLabel = btn.innerHTML;
+    if (busy) {
+      // Keep the normal label (e.g. "Sign in") visible; just prevent repeats.
+      if (!btn.dataset.originalLabel) btn.dataset.originalLabel = btn.innerHTML;
+      btn.disabled = true;
+    } else {
+      btn.disabled = false;
+      if (btn.dataset.originalLabel) btn.innerHTML = btn.dataset.originalLabel;
+    }
   }
 
   window.NorthStarAuth = {
