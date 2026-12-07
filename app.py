@@ -46,7 +46,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -628,14 +628,6 @@ class RegisterIn(BaseModel):
         if value not in ("customer", "employee"):
             raise ValueError("role must be 'customer' or 'employee'")
         return value
-
-    @model_validator(mode="after")
-    def at_least_one_identifier(self):
-        if not self.username and not self.email and not self.phone:
-            raise ValueError(
-                "Choose a username, or provide an email address or phone number."
-            )
-        return self
 
 
 class LoginIn(BaseModel):
