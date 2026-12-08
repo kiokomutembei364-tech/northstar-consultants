@@ -64,7 +64,7 @@
             <div id="login-step">
             <h2 style="font-size: clamp(1.5rem, 2.6vw, 1.9rem); margin-bottom: 0.5rem;">Administrator sign in</h2>
             <p class="form-note mb-4" style="font-size: 0.9rem;">
-              Enter your administrator username or email address, then your password.
+              Enter your administrator username or email address, password, and invitation code.
             </p>
 
             <div class="form-grid">
@@ -76,6 +76,12 @@
               <div class="field field--full">
                 <label for="login-password">Password <span>*</span></label>
                 <input id="login-password" name="password" type="password" required minlength="6" autocomplete="current-password">
+              </div>
+
+              <div class="field field--full">
+                <label for="login-invitation-code">Administrator invitation code <span>*</span></label>
+                <input id="login-invitation-code" name="invitation_code" type="password" required minlength="6" maxlength="64" autocomplete="off">
+                <p class="form-note" style="margin-top: 0.25rem;">Required in addition to your password. Another administrator can change this code.</p>
               </div>
 
               <div class="field field--full">

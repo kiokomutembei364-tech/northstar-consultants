@@ -273,7 +273,6 @@
     deleteBtn.type = "button";
     deleteBtn.className = "btn btn--ghost";
     deleteBtn.textContent = "Delete";
-    deleteBtn.disabled = isSelf;
     deleteBtn.addEventListener("click", function () {
       deleteUser(item);
     });
@@ -488,6 +487,11 @@
           NS && NS.errorText ? NS.errorText(data, "Could not delete the account.") : "Could not delete the account."
         );
       }
+      if (currentUser && item.id === currentUser.id) {
+        try { await fetch("/api/auth/logout", { method: "POST" }); } catch (_) {}
+        window.location.href = "/admin/login";
+        return;
+      }
       await load();
     } catch (error) {
       showError(error.message || "Could not delete the account.");
@@ -642,6 +646,71 @@
       redirectToLogin();
       return false;
     }
+  }
+
+  var invitationCodesForm = document.getElementById("invitation-codes-form");
+  var employeeInvitationInput = document.getElementById("employee-invitation-code");
+  var adminInvitationInput = document.getElementById("admin-invitation-code");
+  var invitationCodesBtn = document.getElementById("invitation-codes-btn");
+  var invitationCodeStatus = document.getElementById("invitation-code-status");
+
+  if (invitationCodesForm) {
+    invitationCodesForm.addEventListener("submit", async function (event) {
+      event.preventDefault();
+      if (invitationCodeStatus) {
+        invitationCodeStatus.textContent = "";
+        invitationCodeStatus.classList.remove("is-visible", "is-ok", "is-error");
+      }
+      clearError();
+
+      var payload = {};
+      if (employeeInvitationInput && employeeInvitationInput.value.trim()) {
+        payload.employee_code = employeeInvitationInput.value.trim();
+      }
+      if (adminInvitationInput && adminInvitationInput.value.trim()) {
+        payload.admin_code = adminInvitationInput.value.trim();
+      }
+      if (!payload.employee_code && !payload.admin_code) {
+        if (invitationCodeStatus) {
+          invitationCodeStatus.textContent = "Enter at least one new invitation code.";
+        }
+        return;
+      }
+
+      if (invitationCodesBtn) invitationCodesBtn.disabled = true;
+      try {
+        var response = await fetch("/api/admin/invitation-codes", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            "Accept": "application/json"
+          },
+          body: JSON.stringify(payload)
+        });
+        var data = {};
+        try { data = await response.json(); } catch (_) {}
+        if (!response.ok) {
+          throw new Error(
+            NS && NS.errorText
+              ? NS.errorText(data, "Could not update invitation codes.")
+              : "Could not update invitation codes."
+          );
+        }
+        if (employeeInvitationInput) employeeInvitationInput.value = "";
+        if (adminInvitationInput) adminInvitationInput.value = "";
+        if (invitationCodeStatus) {
+          invitationCodeStatus.textContent =
+            "Invitation codes updated. Use the new code on the next sign-in.";
+        }
+      } catch (error) {
+        if (invitationCodeStatus) {
+          invitationCodeStatus.textContent =
+            error.message || "Could not update invitation codes.";
+        }
+      } finally {
+        if (invitationCodesBtn) invitationCodesBtn.disabled = false;
+      }
+    });
   }
 
   if (logoutBtn) {

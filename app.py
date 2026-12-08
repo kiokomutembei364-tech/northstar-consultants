@@ -30,7 +30,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Literal
 from urllib.error import HTTPError, URLError
-from urllib.parse import unquote, urlencode
+from urllib.parse import unquote, urlencode, urlsplit
 from urllib.request import Request as UrlRequest, urlopen
 
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
@@ -112,6 +112,8 @@ def is_private_path(raw_path: str) -> bool:
 
 ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "").strip()
+ADMIN_INVITE_CODE = os.environ.get("ADMIN_INVITE_CODE", "").strip()
+ADMIN_INVITE_CODE_FROM_ENV = bool(ADMIN_INVITE_CODE)
 IS_PRODUCTION = os.environ.get("ENV", "").lower() == "production" or bool(
     os.environ.get("RENDER")
 )
@@ -250,17 +252,18 @@ def connect() -> sqlite3.Connection:
 def _users_table_sql(name: str = "users") -> str:
     return f"""
     CREATE TABLE IF NOT EXISTS {name} (
-        id            INTEGER PRIMARY KEY AUTOINCREMENT,
-        username      TEXT,
-        email         TEXT UNIQUE,
-        phone         TEXT UNIQUE,
-        country_code  TEXT,
-        password_hash TEXT NOT NULL,
-        role          TEXT NOT NULL
-                      CHECK (role IN ('customer', 'employee', 'admin')),
-        is_active     INTEGER NOT NULL DEFAULT 1,
-        created_at    TEXT NOT NULL,
-        last_login    TEXT
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        username        TEXT,
+        email           TEXT UNIQUE,
+        phone           TEXT UNIQUE,
+        country_code    TEXT,
+        password_hash   TEXT NOT NULL,
+        role            TEXT NOT NULL
+                        CHECK (role IN ('customer', 'employee', 'admin')),
+        is_active       INTEGER NOT NULL DEFAULT 1,
+        created_at      TEXT NOT NULL,
+        last_login      TEXT,
+        session_version INTEGER NOT NULL DEFAULT 1
     );
     """
 
@@ -289,6 +292,23 @@ def init_db() -> None:
         conn.executescript(
             _users_table_sql()
             + """
+            CREATE TABLE IF NOT EXISTS portal_codes (
+                role          TEXT PRIMARY KEY
+                              CHECK (role IN ('employee', 'admin')),
+                code          TEXT NOT NULL,
+                updated_at    TEXT NOT NULL,
+                updated_by    TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS password_reset_tokens (
+                token_hash    TEXT PRIMARY KEY,
+                user_id       INTEGER NOT NULL,
+                created_at    TEXT NOT NULL,
+                expires_at    TEXT NOT NULL,
+                used_at       TEXT,
+                FOREIGN KEY (user_id) REFERENCES users(id)
+            );
+
             CREATE TABLE IF NOT EXISTS enquiries (
                 id            INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id       INTEGER,
@@ -360,6 +380,12 @@ def init_db() -> None:
         }
         if "username" not in columns:
             conn.execute("ALTER TABLE users ADD COLUMN username TEXT")
+        if "session_version" not in columns:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN session_version "
+                "INTEGER NOT NULL DEFAULT 1"
+            )
+            columns.add("session_version")
 
         # Databases created before the administrator portal existed carry a
         # CHECK constraint that only allows customer/employee. Rebuild the
@@ -376,9 +402,9 @@ def init_db() -> None:
                 + """
                 INSERT INTO users_new
                     (id, username, email, phone, country_code, password_hash,
-                     role, is_active, created_at, last_login)
+                     role, is_active, created_at, last_login, session_version)
                 SELECT id, username, email, phone, country_code, password_hash,
-                       role, is_active, created_at, last_login
+                       role, is_active, created_at, last_login, session_version
                 FROM users;
 
                 DROP TABLE users;
@@ -405,8 +431,14 @@ def init_db() -> None:
             CREATE UNIQUE INDEX IF NOT EXISTS idx_enquiries_code
                 ON enquiries (code)
                 WHERE code IS NOT NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_portal_codes_value
+                ON portal_codes (code COLLATE NOCASE);
             CREATE INDEX IF NOT EXISTS idx_otp_expires
                 ON otp_challenges (expires_at);
+            CREATE INDEX IF NOT EXISTS idx_password_reset_user
+                ON password_reset_tokens (user_id);
+            CREATE INDEX IF NOT EXISTS idx_password_reset_expires
+                ON password_reset_tokens (expires_at);
             CREATE INDEX IF NOT EXISTS idx_activity_created
                 ON activity_log(created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_activity_user
@@ -599,6 +631,13 @@ def seed_admin_account() -> None:
                 )
             return
 
+        if conn.execute(
+            "SELECT 1 FROM users WHERE role = 'admin'"
+        ).fetchone():
+            # An administrator-created replacement already protects access;
+            # do not resurrect a deleted environment-seeded account.
+            return
+
         email = ADMIN_EMAIL or f"{desired}@northstar.local"
         if conn.execute(
             "SELECT id FROM users WHERE email = ? COLLATE NOCASE", (email,)
@@ -638,8 +677,12 @@ def seed_admin_account() -> None:
 # ---------------------------------------------------------------------------
 
 
-def make_session_token(user_id: int, role: str) -> str:
-    return serializer.dumps({"uid": user_id, "role": role})
+def make_session_token(
+    user_id: int, role: str, session_version: int = 1
+) -> str:
+    return serializer.dumps(
+        {"uid": user_id, "role": role, "sv": session_version}
+    )
 
 
 def parse_session_token(token: str | None) -> dict | None:
@@ -663,12 +706,19 @@ def get_current_user(
         return None
     with connect() as conn:
         row = conn.execute(
-            "SELECT id, username, email, phone, country_code, role, is_active "
-            "FROM users WHERE id = ?",
+            "SELECT id, username, email, phone, country_code, role, is_active, "
+            "session_version FROM users WHERE id = ?",
             (data["uid"],),
         ).fetchone()
     if not row or not row["is_active"]:
         return None
+    session_version = int(row["session_version"] or 1)
+    if data.get("sv") is not None:
+        try:
+            if int(data["sv"]) != session_version:
+                return None
+        except (TypeError, ValueError):
+            return None
     return {
         "id": row["id"],
         "username": row["username"],
@@ -726,9 +776,25 @@ def require_admin(
 def same_origin(request: Request) -> bool:
     origin = request.headers.get("origin")
     if not origin:
+        # Non-browser API clients need not send Origin. Browser cross-site
+        # requests still carry Origin, which is checked strictly when present;
+        # session cookies are SameSite=Lax and mutating routes require JSON.
         return True
-    host = request.headers.get("host", "")
-    return origin.split("://")[-1].rstrip("/") == host.rstrip("/")
+    try:
+        parsed = urlsplit(origin.strip())
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return False
+    host = request.headers.get("host", "").rstrip("/").lower()
+    if parsed.netloc.rstrip("/").lower() != host:
+        return False
+    forwarded_proto = request.headers.get("x-forwarded-proto", "")
+    request_scheme = (
+        forwarded_proto.split(",")[0].strip().lower()
+        or request.url.scheme.lower()
+    )
+    return parsed.scheme.lower() == request_scheme
 
 
 def get_client_ip(request: Request) -> str:
@@ -826,6 +892,7 @@ class RegisterIn(BaseModel):
 class LoginIn(BaseModel):
     identifier: str = Field(min_length=1, max_length=254)
     password: str = Field(min_length=1, max_length=128)
+    invitation_code: str | None = Field(default=None, max_length=64)
     remember: bool = False
 
     @field_validator("identifier")
@@ -840,6 +907,27 @@ class LoginIn(BaseModel):
 class PasswordChangeIn(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
     new_password: str = Field(min_length=6, max_length=128)
+
+
+class PasswordResetRequestIn(BaseModel):
+    email: EmailStr
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def clean_reset_email(cls, value):
+        if value is None:
+            return value
+        return str(value).strip()
+
+
+class PasswordResetConfirmIn(BaseModel):
+    token: str = Field(min_length=16, max_length=256)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+class InvitationCodesUpdate(BaseModel):
+    employee_code: str | None = Field(default=None, max_length=64)
+    admin_code: str | None = Field(default=None, max_length=64)
 
 
 class ChatIn(BaseModel):
@@ -980,6 +1068,7 @@ otp_limiter = RateLimiter(limit=20, window_seconds=600)
 async def lifespan(_: FastAPI):
     init_db()
     seed_admin_account()
+    seed_invitation_codes()
     yield
 
 
@@ -1373,6 +1462,171 @@ def _create_otp_challenge(
 # ---------------------------------------------------------------------------
 
 
+def _compare_secret(left: str, right: str) -> bool:
+    """Constant-time comparison that safely accepts Unicode without 500s."""
+    return hmac.compare_digest(
+        left.encode("utf-8"), right.encode("utf-8")
+    )
+
+
+def _invitation_key(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", value.casefold())
+
+
+def _levenshtein(left: str, right: str) -> int:
+    """Small edit-distance helper used to reject confusingly similar codes."""
+    if left == right:
+        return 0
+    if not left:
+        return len(right)
+    if not right:
+        return len(left)
+    previous = list(range(len(right) + 1))
+    for i, left_char in enumerate(left, 1):
+        current = [i]
+        for j, right_char in enumerate(right, 1):
+            current.append(
+                min(
+                    current[-1] + 1,
+                    previous[j] + 1,
+                    previous[j - 1] + (left_char != right_char),
+                )
+            )
+        previous = current
+    return previous[-1]
+
+
+def _codes_too_similar(left: str | None, right: str | None) -> bool:
+    """Reject equality, case/punctuation variants, containment, or one typo."""
+    if not left or not right:
+        return False
+    a = left.strip().casefold()
+    b = right.strip().casefold()
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    a_key = _invitation_key(a)
+    b_key = _invitation_key(b)
+    if not a_key or not b_key:
+        return a == b
+    if a_key == b_key:
+        return True
+    if min(len(a_key), len(b_key)) >= 4 and (
+        a_key in b_key or b_key in a_key
+    ):
+        return True
+    threshold = 1 if min(len(a_key), len(b_key)) < 8 else 2
+    return _levenshtein(a_key, b_key) <= threshold
+
+
+def _get_invitation_code(
+    conn: sqlite3.Connection, role: Literal["employee", "admin"]
+) -> str:
+    row = conn.execute(
+        "SELECT code FROM portal_codes WHERE role = ?", (role,)
+    ).fetchone()
+    return (row["code"] if row else "").strip()
+
+
+def _validate_invitation_code(value: str | None) -> str:
+    code = (value or "").strip()
+    if len(code) < 6:
+        raise HTTPException(
+            status_code=422,
+            detail="Invitation codes must be at least 6 characters.",
+        )
+    if len(code) > 64:
+        raise HTTPException(
+            status_code=422,
+            detail="Invitation codes must be 64 characters or fewer.",
+        )
+    if "\r" in code or "\n" in code:
+        raise HTTPException(
+            status_code=422,
+            detail="Invitation codes cannot contain line breaks.",
+        )
+    return code
+
+
+def _generate_distinct_invitation_code(existing: list[str]) -> str:
+    taken = [value for value in existing if value]
+    for _ in range(100):
+        candidate = secrets.token_urlsafe(12)
+        if not any(_codes_too_similar(candidate, value) for value in taken):
+            return candidate
+    raise RuntimeError("Could not generate a distinct invitation code.")
+
+
+def seed_invitation_codes() -> None:
+    """Seed employee/admin portal codes once; never reset admin-changed codes."""
+    created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with connect() as conn:
+        current = {
+            row["role"]: row["code"]
+            for row in conn.execute(
+                "SELECT role, code FROM portal_codes"
+            ).fetchall()
+        }
+        if len(current) == 2:
+            employee_code = current["employee"]
+            admin_code = current["admin"]
+            if _codes_too_similar(employee_code, admin_code):
+                raise RuntimeError(
+                    "Employee and administrator invitation codes are not distinct."
+                )
+            return
+
+        employee_code = current.get("employee") or EMPLOYEE_INVITE_CODE
+        if not employee_code:
+            employee_code = _generate_distinct_invitation_code(
+                [current.get("admin", "")]
+            )
+
+        admin_code = current.get("admin", "")
+        if not admin_code:
+            requested_admin_code = ADMIN_INVITE_CODE
+            if requested_admin_code and _codes_too_similar(
+                requested_admin_code, employee_code
+            ):
+                if ADMIN_INVITE_CODE_FROM_ENV:
+                    raise RuntimeError(
+                        "ADMIN_INVITE_CODE must be unique and not similar "
+                        "to EMPLOYEE_INVITE_CODE."
+                    )
+                requested_admin_code = ""
+            admin_code = requested_admin_code or _generate_distinct_invitation_code(
+                [employee_code]
+            )
+
+        if _codes_too_similar(employee_code, admin_code):
+            raise RuntimeError(
+                "Employee and administrator invitation codes must not be similar."
+            )
+
+        if "employee" not in current:
+            conn.execute(
+                """
+                INSERT INTO portal_codes (role, code, updated_at, updated_by)
+                VALUES ('employee', ?, ?, 'system')
+                """,
+                (employee_code, created_at),
+            )
+        if "admin" not in current:
+            conn.execute(
+                """
+                INSERT INTO portal_codes (role, code, updated_at, updated_by)
+                VALUES ('admin', ?, ?, 'system')
+                """,
+                (admin_code, created_at),
+            )
+        print(
+            "[northstar] Portal invitation codes ready. "
+            "An administrator can view only that they are set, and can replace them."
+        )
+
+
+
 def record_activity(
     conn: sqlite3.Connection,
     *,
@@ -1599,27 +1853,28 @@ def _register_account(
             detail="Employee accounts must be created through the employee portal.",
         )
 
-    if portal == "employee":
-        supplied = (payload.employee_code or "").strip()
-        if not EMPLOYEE_INVITE_CODE:
-            raise HTTPException(
-                status_code=403,
-                detail=(
-                    "Employee registration is closed. Contact NorthStar "
-                    "management for access."
-                ),
-            )
-        if not supplied or not secrets.compare_digest(
-            supplied, EMPLOYEE_INVITE_CODE
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail="Invalid employee invite code.",
-            )
-
+    employee_supplied = (payload.employee_code or "").strip()
     role = "employee" if portal == "employee" else "customer"
 
     with connect() as conn:
+        if portal == "employee":
+            employee_code = _get_invitation_code(conn, "employee")
+            if not employee_code:
+                raise HTTPException(
+                    status_code=403,
+                    detail=(
+                        "Employee registration is closed. Contact NorthStar "
+                        "management for access."
+                    ),
+                )
+            if not employee_supplied or not _compare_secret(
+                employee_supplied, employee_code
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Invalid employee invite code.",
+                )
+
         username = payload.username
         email = payload.email
         phone = payload.phone
@@ -1819,6 +2074,27 @@ def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONRespo
     if not auth_limiter.allow(client_ip):
         raise HTTPException(status_code=429, detail="Too many requests.")
 
+    if portal in ("employee", "admin"):
+        supplied_invitation = (payload.invitation_code or "").strip()
+        with connect() as conn:
+            required_invitation = _get_invitation_code(conn, portal)
+        portal_name = "employee" if portal == "employee" else "administrator"
+        if not required_invitation:
+            raise HTTPException(
+                status_code=403,
+                detail=f"{portal_name.title()} invitation code is not configured.",
+            )
+        if not supplied_invitation:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Enter the {portal_name} invitation code.",
+            )
+        if not _compare_secret(supplied_invitation, required_invitation):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Invalid {portal_name} invitation code.",
+            )
+
     identifier = payload.identifier.strip()
     with connect() as conn:
         # Sign-in accepts the username or the registered email address.
@@ -1904,7 +2180,9 @@ def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONRespo
             entity_id=row["id"],
         )
 
-    token = make_session_token(row["id"], row["role"])
+    token = make_session_token(
+        row["id"], row["role"], int(row["session_version"] or 1)
+    )
     max_age = SESSION_MAX_AGE if payload.remember else None
     response = JSONResponse(
         status_code=200,
@@ -2033,7 +2311,9 @@ def otp_verify(payload: OtpVerifyIn, request: Request):
             entity_id=user["id"],
         )
 
-    token = make_session_token(user["id"], user["role"])
+    token = make_session_token(
+        user["id"], user["role"], int(user["session_version"] or 1)
+    )
     max_age = SESSION_MAX_AGE if payload.remember else None
     response = JSONResponse(
         status_code=200,
@@ -2150,6 +2430,201 @@ def me(request: Request) -> dict | None:
     if not user:
         return JSONResponse(status_code=401, content={"ok": False})
     return {"ok": True, "user": user}
+
+
+PASSWORD_RESET_TTL_SECONDS = _env_int(
+    "PASSWORD_RESET_TTL_SECONDS", 3600, 300, 86400
+)
+PASSWORD_RESET_MESSAGE = (
+    "If an account exists for that email address, we sent a password reset link."
+)
+
+
+def _password_reset_digest(token: str) -> str:
+    return hmac.new(
+        SESSION_SECRET.encode("utf-8"),
+        token.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _public_base_url(request: Request) -> str:
+    """Build reset links from trusted origin configuration, never Host injection."""
+    configured = (
+        os.environ.get("PUBLIC_BASE_URL", "").strip()
+        or os.environ.get("SITE_URL", "").strip()
+        or os.environ.get("BASE_URL", "").strip()
+    )
+    if configured:
+        return configured.rstrip("/")
+    render_external = os.environ.get("RENDER_EXTERNAL_URL", "").strip()
+    if render_external:
+        return render_external.rstrip("/")
+    if IS_PRODUCTION:
+        return "https://northstar-consultants.onrender.com"
+    return str(request.base_url).rstrip("/")
+
+
+def _send_password_reset_email(destination: str, reset_url: str) -> None:
+    message = EmailMessage()
+    message["Subject"] = "Reset your NorthStar password"
+    message["From"] = SMTP_FROM or EMAIL_FROM
+    message["To"] = destination.replace("\r", "").replace("\n", "").strip()
+    minutes = max(1, PASSWORD_RESET_TTL_SECONDS // 60)
+    message.set_content(
+        "A password reset was requested for your NorthStar customer account.\n\n"
+        f"Open this link to choose a new password: {reset_url}\n\n"
+        f"The link expires in {minutes} minutes and can be used once. "
+        "If you did not request this, you can ignore this email."
+    )
+    _deliver_email(message)
+
+
+@app.post("/api/auth/password-reset/request")
+def request_password_reset(
+    payload: PasswordResetRequestIn, request: Request
+):
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+    client_ip = get_client_ip(request)
+    if not auth_limiter.allow(client_ip):
+        raise HTTPException(status_code=429, detail="Too many requests.")
+
+    email = str(payload.email).strip().lower()
+    token = secrets.token_urlsafe(32)
+    token_hash = _password_reset_digest(token)
+    now = _utc_now()
+    created_at = _iso(now)
+    expires_at = _iso(now + timedelta(seconds=PASSWORD_RESET_TTL_SECONDS))
+    should_send = False
+
+    with connect() as conn:
+        user = conn.execute(
+            """
+            SELECT id, email FROM users
+            WHERE email = ? COLLATE NOCASE
+              AND role = 'customer'
+              AND is_active = 1
+            """,
+            (email,),
+        ).fetchone()
+        if user:
+            conn.execute(
+                """
+                UPDATE password_reset_tokens
+                SET used_at = ?
+                WHERE user_id = ? AND used_at IS NULL
+                """,
+                (created_at, user["id"]),
+            )
+            conn.execute(
+                """
+                INSERT INTO password_reset_tokens
+                    (token_hash, user_id, created_at, expires_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (token_hash, user["id"], created_at, expires_at),
+            )
+            should_send = True
+            destination = user["email"] or email
+
+    if should_send:
+        reset_url = _public_base_url(request) + "/reset-password?" + urlencode(
+            {"token": token}
+        )
+        try:
+            _send_password_reset_email(destination, reset_url)
+        except Exception as exc:
+            # Keep the external response identical; a failed send must not reveal
+            # whether an account exists. Retire the token that cannot be delivered.
+            print(
+                "[northstar] Password reset email could not be sent: "
+                + type(exc).__name__
+            )
+            with connect() as conn:
+                conn.execute(
+                    "DELETE FROM password_reset_tokens WHERE token_hash = ?",
+                    (token_hash,),
+                )
+
+    return {"ok": True, "message": PASSWORD_RESET_MESSAGE}
+
+
+@app.post("/api/auth/password-reset/confirm")
+def confirm_password_reset(payload: PasswordResetConfirmIn, request: Request):
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+    client_ip = get_client_ip(request)
+    if not auth_limiter.allow(client_ip):
+        raise HTTPException(status_code=429, detail="Too many requests.")
+
+    invalid = HTTPException(
+        status_code=400,
+        detail="This reset link is invalid or has expired. Request a new one.",
+    )
+    token = payload.token.strip()
+    token_hash = _password_reset_digest(token)
+    now = _utc_now()
+    now_iso = _iso(now)
+
+    with connect() as conn:
+        reset = conn.execute(
+            "SELECT * FROM password_reset_tokens WHERE token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        if not reset or reset["used_at"]:
+            raise invalid
+        expires = _parse_iso(reset["expires_at"])
+        if not expires or expires <= now:
+            raise invalid
+        user = conn.execute(
+            """
+            SELECT id, username, email, role FROM users
+            WHERE id = ? AND role = 'customer' AND is_active = 1
+            """,
+            (reset["user_id"],),
+        ).fetchone()
+        if not user:
+            raise invalid
+
+        conn.execute(
+            """
+            UPDATE users
+            SET password_hash = ?, session_version = session_version + 1
+            WHERE id = ?
+            """,
+            (hash_password(payload.new_password), user["id"]),
+        )
+        claimed = conn.execute(
+            """
+            UPDATE password_reset_tokens SET used_at = ?
+            WHERE token_hash = ? AND used_at IS NULL
+            """,
+            (now_iso, token_hash),
+        ).rowcount
+        if claimed != 1:
+            raise invalid
+        conn.execute(
+            """
+            UPDATE password_reset_tokens SET used_at = ?
+            WHERE user_id = ? AND token_hash != ? AND used_at IS NULL
+            """,
+            (now_iso, user["id"], token_hash),
+        )
+        actor = user["username"] or user["email"] or "customer"
+        record_activity(
+            conn,
+            event_type="password_change",
+            summary=actor + " reset their password by email",
+            portal="customer",
+            user_id=user["id"],
+            actor=actor,
+            role="customer",
+            entity_type="user",
+            entity_id=user["id"],
+        )
+
+    return {"ok": True, "message": "Your password has been reset."}
 
 
 @app.post("/api/auth/password")
@@ -2480,6 +2955,95 @@ def admin_overview(
     }
 
 
+@app.patch("/api/admin/invitation-codes")
+def admin_update_invitation_codes(
+    payload: InvitationCodesUpdate,
+    request: Request,
+    user: dict = Depends(require_role(("admin",))),
+) -> dict[str, object]:
+    """Rotate separate employee and administrator login invitation codes."""
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+    if payload.employee_code is None and payload.admin_code is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Choose an employee or administrator invitation code to change.",
+        )
+
+    seed_invitation_codes()
+    changed_roles: list[str] = []
+    created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    actor = user.get("username") or user.get("email") or "admin"
+
+    with connect() as conn:
+        current_employee = _get_invitation_code(conn, "employee")
+        current_admin = _get_invitation_code(conn, "admin")
+        employee_target = (
+            current_employee
+            if payload.employee_code is None
+            else _validate_invitation_code(payload.employee_code)
+        )
+        admin_target = (
+            current_admin
+            if payload.admin_code is None
+            else _validate_invitation_code(payload.admin_code)
+        )
+
+        if _codes_too_similar(employee_target, admin_target):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Employee and administrator invitation codes must be "
+                    "unique and not similar."
+                ),
+            )
+
+        try:
+            if payload.employee_code is not None:
+                conn.execute(
+                    """
+                    UPDATE portal_codes
+                    SET code = ?, updated_at = ?, updated_by = ?
+                    WHERE role = 'employee'
+                    """,
+                    (employee_target, created_at, actor),
+                )
+                changed_roles.append("employee")
+            if payload.admin_code is not None:
+                conn.execute(
+                    """
+                    UPDATE portal_codes
+                    SET code = ?, updated_at = ?, updated_by = ?
+                    WHERE role = 'admin'
+                    """,
+                    (admin_target, created_at, actor),
+                )
+                changed_roles.append("admin")
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Invitation codes must be unique and not similar.",
+            ) from exc
+
+        record_activity(
+            conn,
+            event_type="invitation_code_updated",
+            summary=(
+                f"Administrator {actor} changed "
+                + " and ".join(changed_roles)
+                + " invitation code(s)"
+            ),
+            portal="admin",
+            user_id=user["id"],
+            actor=actor,
+            role="admin",
+            entity_type="portal_code",
+            entity_id=None,
+        )
+
+    return {"ok": True, "changed": changed_roles}
+
+
 def _other_active_admins(
     conn: sqlite3.Connection, exclude_id: int | None = None
 ) -> int:
@@ -2617,11 +3181,6 @@ def admin_delete_user(
     """Delete an account and detach its historical records (admin only)."""
     if not same_origin(request):
         raise HTTPException(status_code=403, detail="Origin not allowed.")
-    if user_id == user["id"]:
-        raise HTTPException(
-            status_code=400,
-            detail="You cannot delete your own administrator account.",
-        )
 
     with connect() as conn:
         target = conn.execute(
@@ -2985,6 +3544,16 @@ def account_password_page(request: Request):
 @app.get("/change-password")
 def change_password_page():
     return RedirectResponse(url="/account/password", status_code=302)
+
+
+@app.get("/reset-password")
+def reset_password_page():
+    return auth_page("reset-password.html")
+
+
+@app.get("/forgot-password")
+def forgot_password_page():
+    return RedirectResponse(url="/reset-password", status_code=302)
 
 
 @app.get("/employee")

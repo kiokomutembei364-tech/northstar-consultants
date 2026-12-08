@@ -30,7 +30,13 @@
   }
 
   function safeNext(value, fallback) {
-    if (value && value.charAt(0) === "/" && value.charAt(1) !== "/") {
+    if (
+      value &&
+      value.charAt(0) === "/" &&
+      value.charAt(1) !== "/" &&
+      value.charAt(1) !== "\\" &&
+      value.indexOf("\\") === -1
+    ) {
       return value;
     }
     return fallback;
@@ -137,6 +143,33 @@
         NS.showFormStatus("login", "Enter your password.", "error");
         return;
       }
+      var invitationCodeField = document.getElementById(
+        "login-invitation-code"
+      );
+      if (
+        (loginPortal === "employee" || loginPortal === "admin") &&
+        !invitationCodeField
+      ) {
+        NS.showFormStatus(
+          "login",
+          "Enter your invitation code.",
+          "error"
+        );
+        return;
+      }
+      if (
+        (loginPortal === "employee" || loginPortal === "admin") &&
+        !invitationCodeField.value.trim()
+      ) {
+        NS.showFormStatus(
+          "login",
+          loginPortal === "admin"
+            ? "Enter the administrator invitation code."
+            : "Enter the employee invitation code.",
+          "error"
+        );
+        return;
+      }
 
       var identifier = identifierRaw;
 
@@ -149,6 +182,9 @@
           body: JSON.stringify({
             identifier: identifier,
             password: passwordField.value,
+            invitation_code: invitationCodeField
+              ? invitationCodeField.value.trim()
+              : "",
             remember: rememberField ? rememberField.checked : false,
           }),
         });
@@ -414,6 +450,18 @@
         );
         return;
       }
+      if (
+        registerPortal === "employee" &&
+        (!employeeCodeInput || !employeeCodeInput.value.trim())
+      ) {
+        NS.showFormStatus(
+          "register",
+          "Enter the employee invitation code.",
+          "error"
+        );
+        if (employeeCodeInput) employeeCodeInput.focus();
+        return;
+      }
       if (!document.getElementById("register-terms").checked) {
         NS.showFormStatus(
           "register",
@@ -437,6 +485,8 @@
         };
         if (employeeCodeInput && employeeCodeInput.value.trim()) {
           payload.employee_code = employeeCodeInput.value.trim();
+        } else if (registerPortal === "employee") {
+          payload.employee_code = "";
         }
 
         var res = await fetch(registerEndpoint, {

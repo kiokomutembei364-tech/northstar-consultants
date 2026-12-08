@@ -77,6 +77,31 @@
         <div class="stat-pill"><div class="stat-pill__value" data-count-for="chat_handoffs">-</div><div class="stat-pill__label">Agent requests</div></div>
       </div>
 
+      <section style="margin-top: 2rem;" aria-labelledby="invitation-codes-title">
+        <div class="admin-top" style="margin-bottom: 1rem; padding-bottom: 1rem;">
+          <div class="admin-top__title">
+            <h2 id="invitation-codes-title">Portal invitation codes</h2>
+            <p>Separate secrets required at employee and administrator sign-in, in addition to passwords. Codes are unique and cannot be similar. Leave a field blank to keep its current code. Current codes are never shown.</p>
+          </div>
+        </div>
+        <form id="invitation-codes-form" class="form-card" novalidate>
+          <div class="form-grid">
+            <div class="field field--full">
+              <label for="employee-invitation-code">Employee invitation code</label>
+              <input id="employee-invitation-code" name="employee_code" type="password" autocomplete="new-password" minlength="6" maxlength="64" placeholder="Enter a new employee code">
+            </div>
+            <div class="field field--full">
+              <label for="admin-invitation-code">Administrator invitation code</label>
+              <input id="admin-invitation-code" name="admin_code" type="password" autocomplete="new-password" minlength="6" maxlength="64" placeholder="Enter a new administrator code">
+            </div>
+          </div>
+          <div class="mt-3">
+            <button class="btn" id="invitation-codes-btn" type="submit">Update invitation codes</button>
+          </div>
+          <p class="form-status" id="invitation-code-status" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+
       <section style="margin-top: 2rem;" aria-labelledby="customer-portal-title">
         <div class="admin-top" style="margin-bottom: 1rem; padding-bottom: 1rem;"><div class="admin-top__title"><h2 id="customer-portal-title">Customer portal</h2><p>Registration, sign-in, consultation and enquiry activity for clients.</p></div></div>
         <div class="table-wrap"><table class="admin-table"><thead><tr><th>Customer</th><th>Email</th><th>Status</th><th>Registered</th><th>Last sign-in</th><th>Enquiries</th><th>Last enquiry</th><th>Last activity</th><th>Controls</th></tr></thead><tbody id="admin-customer-rows"></tbody></table></div>
