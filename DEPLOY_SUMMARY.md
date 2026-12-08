@@ -26,6 +26,9 @@ Render service: `srv-dc9k2rfavr4c73d2ijug`
 | `5f029c3` | Send consultation emails through Resend HTTPS API (Render blocks SMTP) |
 | `eac5264` | Send identifying headers to Resend so Cloudflare accepts API requests |
 | `1a716c6` | Require account email + username, sign in by username or email, add password changes, show portal names, suggest free usernames, and link booking CTAs to `/contact#book` |
+| `4046c40` | Add unique enquiry reference codes and employee/admin search; split the administrator portal from the employee portal with its own sign-in and full account-management powers |
+| `bf732f4` | Wrap the signed-in portal header actions on narrow screens so the account buttons are not clipped |
+| `54fdd37` | Replace invented homepage statistics with honest claims drawn from NorthStar's actual services, approach, location and independence |
 
 ### Account creation, names, and passwords
 
@@ -60,10 +63,37 @@ has `id="book"`.
 |---|---|---|
 | Customer | `/login` | `/register` |
 | Employee | `/employee/login` | `/employee/register` (invite code required) |
+| Administrator | `/admin/login` | none; provisioned from `ADMIN_USER` / `ADMIN_PASSWORD` |
 
-Each portal rejects the other role with a clear 403 message rather than
+Each portal rejects the other roles with a clear 403 message rather than
 silently signing the person into the wrong dashboard. Anonymous visits to
-`/dashboard/employee` and `/admin` redirect to `/employee/login`.
+`/dashboard/customer`, `/dashboard/employee` and `/admin` redirect to their own
+sign-in page.
+
+The administrator portal is a separate role, not an employee view. It can
+monitor both customer and employee portals (registrations, sign-ins, last
+activity, enquiries and chat events), promote or demote accounts between
+customer, employee and administrator, activate or deactivate accounts, delete
+accounts, permanently delete enquiries, export CSV, and open the employee
+workspace. An administrator cannot demote, deactivate or delete their own
+account, and the last active administrator cannot be removed. There is no
+public administrator registration.
+
+## Enquiry reference codes and search
+
+Every enquiry receives a unique, human-readable reference code in the form
+`NS-XXXXXX` (for example `NS-7K4Q2M`), using an alphabet without 0/O or 1/I/L
+look-alikes. The code appears in the customer portal, the employee portal, the
+administrator portal, the CSV export, and the internal notification email. The
+code is also returned to the client immediately after the contact form submits,
+so they can quote it when contacting NorthStar. Existing databases are migrated
+and any old enquiries are backfilled on startup.
+
+Employees and administrators can search the enquiry register by reference code,
+client name, email address, organisation, service, message text and status.
+Search is case-insensitive, combines with the status filters, and exposes no
+records across customer accounts. Customers can search their own enquiries but
+never another customer's.
 
 ## Two-step login (OTP)
 
@@ -115,7 +145,10 @@ use SMS. If email delivery fails, the app falls back to SMS when configured.
 - Consultation booking form: validation, consent, success message, enquiry stored
 - Employee registration (invite-gated), sign-in through the employee portal
 - Employee portal: all enquiries, status updates reflected immediately to customers
-- Admin portal at `/admin`: full register, filters, status updates, CSV export
+- Employee and admin enquiry search by code, client, email, organisation, service, message and status
+- Unique `NS-XXXXXX` reference code on every enquiry, visible to customers and staff
+- Admin portal at `/admin` with its own `/admin/login`: full register, account
+  management, filters, status updates, enquiry deletion, CSV export
 - Public pages: `/`, `/about`, `/services`, `/contact`, `/privacy`, `/terms`
 - Separate customer and employee portal pages, each rejecting the wrong role
 - Username-based sign-in with unique usernames; legacy email/phone fallback remains
@@ -129,9 +162,16 @@ use SMS. If email delivery fails, the app falls back to SMS when configured.
 
 ## Verification results
 
-- Offline FastAPI suite: **83/83 passed** (includes portal separation, username
+- Offline FastAPI suite: **86/86 passed** (includes portal separation, username
   sign-in, OTP challenge/verify/resend/expiry/attempt-limit, delivery fallback,
   Terms/Privacy links, username fields, and consent wiring)
+- Administrator portal suite: **38/38 passed** (seeded admin, separate sign-in,
+  role guards, account promotion/activation/deletion, self-protection and
+  last-administrator protection, enquiry update/delete, employee workspace)
+- Enquiry reference-code and search suite: **30/30 passed** (code format and
+  uniqueness, customer isolation, search by code/name/message/service,
+  case-insensitive search, status combination, literal wildcards, and legacy
+  database backfill)
 - Live API/security suite: **31/31 passed**
 - Live security hardening suite: **24/24 passed**
 - Browser E2E: customer register/login, 3D orbit, consultation POST,
