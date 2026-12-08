@@ -713,12 +713,13 @@ def get_current_user(
     if not row or not row["is_active"]:
         return None
     session_version = int(row["session_version"] or 1)
-    if data.get("sv") is not None:
-        try:
-            if int(data["sv"]) != session_version:
-                return None
-        except (TypeError, ValueError):
+    if data.get("sv") is None:
+        return None
+    try:
+        if int(data["sv"]) != session_version:
             return None
+    except (TypeError, ValueError):
+        return None
     return {
         "id": row["id"],
         "username": row["username"],
