@@ -29,6 +29,7 @@ Render service: `srv-dc9k2rfavr4c73d2ijug`
 | `4046c40` | Add unique enquiry reference codes and employee/admin search; split the administrator portal from the employee portal with its own sign-in and full account-management powers |
 | `bf732f4` | Wrap the signed-in portal header actions on narrow screens so the account buttons are not clipped |
 | `54fdd37` | Replace invented homepage statistics with honest claims drawn from NorthStar's actual services, approach, location and independence |
+| `c928e4e` | Conservative polish: shared styles, simpler customer portal, repeated markup cleaned without changing verified claims |
 
 ### Account creation, names, and passwords
 
