@@ -32,6 +32,9 @@ Render service: `srv-dc9k2rfavr4c73d2ijug`
 | `c928e4e` | Conservative polish: shared styles, simpler customer portal, repeated markup cleaned without changing verified claims |
 | `00734cd` | Correct contact-form sharing note to match privacy policy; no marketing lists; see policy for necessary sharing |
 | `b1e3741` | Require separate unique admin-managed employee/admin invitation codes; let admins rotate codes and delete every account type; add customer one-time email password reset; restore customer 3D; harden sessions, origins, navigation, and secret comparison |
+| `c2f440e` | Require session version; revoke previously issued sessions on password reset; sync production smoke test |
+| `94fca55` | Require invitation codes in production smoke test |
+| `b2117ce` | Stop printing generated credentials to logs |
 
 ### Invitation-code and password-reset configuration
 
@@ -54,7 +57,10 @@ Both portals greet the signed-in person by username (falling back to a legacy
 email/phone identifier) rather than an empty value. Customer and employee
 account holders can change their password at **`/account/password`** by entering
 the current and new password; the page is session-guarded. Links are available
-from customer, employee, and admin portals.
+from customer, employee, and admin portals. Customer sign-in also has
+**Change password** and **Forgot password** options at `/reset-password`, which
+use a one-time emailed reset link rather than requiring entry to the portal;
+`/forgot-password` redirects there.
 
 When a username collides, registration explains that it is taken and offers
 available one-click alternatives. When an email collides, registration explains
