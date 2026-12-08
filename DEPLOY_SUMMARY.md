@@ -31,6 +31,17 @@ Render service: `srv-dc9k2rfavr4c73d2ijug`
 | `54fdd37` | Replace invented homepage statistics with honest claims drawn from NorthStar's actual services, approach, location and independence |
 | `c928e4e` | Conservative polish: shared styles, simpler customer portal, repeated markup cleaned without changing verified claims |
 | `00734cd` | Correct contact-form sharing note to match privacy policy; no marketing lists; see policy for necessary sharing |
+| `b1e3741` | Require separate unique admin-managed employee/admin invitation codes; let admins rotate codes and delete every account type; add customer one-time email password reset; restore customer 3D; harden sessions, origins, navigation, and secret comparison |
+
+### Invitation-code and password-reset configuration
+
+- `EMPLOYEE_INVITE_CODE`: employee registration + employee sign-in code.
+- `ADMIN_INVITE_CODE`: administrator sign-in code; must be unique and not similar to `EMPLOYEE_INVITE_CODE`.
+- Both codes are stored in the private database after first seeding; administrator-rotated values take precedence over environment values on restart.
+- An administrator can change either code at `/admin`; currently set codes are not displayed in admin pages or returned by APIs.
+- `PUBLIC_BASE_URL` (optional): trusted public origin for emailed reset links. Render's `RENDER_EXTERNAL_URL` or the production NorthStar URL is used when not set.
+- `PASSWORD_RESET_TTL_SECONDS` (optional): reset-link expiry, 300-86400 seconds; default 3600.
+- Customer reset links are one-time, expire, are stored as keyed hashes, and invalidate previously issued sessions. Reset responses do not reveal whether an email has an account.
 
 ### Account creation, names, and passwords
 
@@ -234,11 +245,14 @@ To make data permanent, either:
 
 ## Notes
 
-- OTP is **disabled by decision**: the business chose password-only sign-in.
-  Do not set `OTP_ENABLED=true` unless that decision is explicitly reversed.
-  While disabled, `/api/auth/otp/verify` returns 400 and login issues the
-  session directly after the password check, so no code is ever requested.
-- `EMPLOYEE_INVITE_CODE` is generated in Render and currently accepted at
-  registration; rotate it in Render environment variables if it has been shared.
+- OTP is **disabled by decision**: employee/admin sign-in uses password +
+  invitation code; customer sign-in uses password unless OTP is explicitly
+  enabled. Do not set `OTP_ENABLED=true` unless that decision is explicitly
+  reversed. While disabled, `/api/auth/otp/verify` returns 400 and login issues
+  the session directly after the applicable checks, so no OTP code is requested.
+- Employee registration and employee sign-in require `EMPLOYEE_INVITE_CODE`.
+  Administrator sign-in separately requires `ADMIN_INVITE_CODE`. Both are
+  generated in Render if not supplied; rotate them in `/admin`, or in Render
+  environment variables before first seeding, if they have been shared.
 - Test accounts created during acceptance testing remain until the next restart
   (they are wiped with the ephemeral database).

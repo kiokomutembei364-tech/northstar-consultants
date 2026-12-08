@@ -20,6 +20,12 @@ services:
         generateValue: true
       - key: EMPLOYEE_INVITE_CODE
         generateValue: true
+      - key: ADMIN_INVITE_CODE
+        generateValue: true
+      - key: PUBLIC_BASE_URL
+        value: https://northstar-consultants.onrender.com
+      - key: PASSWORD_RESET_TTL_SECONDS
+        value: "3600"
       - key: OTP_ENABLED
         value: "false"
       - key: OTP_TTL_SECONDS
@@ -34,6 +40,12 @@ services:
         sync: false
       - key: SMTP_FROM
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        value: "NorthStar Website <onboarding@resend.dev>"
+      - key: NOTIFY_EMAIL
+        value: northstarconsultantske@gmail.com
       - key: AFRICASTALKING_USERNAME
         sync: false
       - key: AFRICASTALKING_API_KEY
