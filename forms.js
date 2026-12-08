@@ -10,6 +10,7 @@
   function formEndpoint(form, portal, action) {
     if (form && form.dataset.endpoint) return form.dataset.endpoint;
     if (portal === "employee") return "/api/auth/employee/" + action;
+    if (portal === "admin") return "/api/auth/admin/" + action;
     return "/api/auth/" + action;
   }
 
@@ -18,10 +19,13 @@
   }
 
   function loginPath(portal) {
-    return portal === "employee" ? "/employee/login" : "/login";
+    if (portal === "employee") return "/employee/login";
+    if (portal === "admin") return "/admin/login";
+    return "/login";
   }
 
   function dashboardPath(role, fallback) {
+    if (role === "admin") return "/admin";
     return "/dashboard/" + (role || fallback || "customer");
   }
 

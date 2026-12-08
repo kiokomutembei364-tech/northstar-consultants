@@ -26,7 +26,9 @@
       ? userBlock.querySelector('a[href^="/dashboard/"]')
       : null;
     if (portalLink) {
-      portalLink.href = "/dashboard/" + (user.role || "customer");
+      portalLink.href =
+        user.role === "admin" ? "/admin" : "/dashboard/" + (user.role || "customer");
+      if (user.role === "admin") portalLink.textContent = "Admin portal";
     }
   }
 

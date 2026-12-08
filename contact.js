@@ -64,7 +64,13 @@
       try { body = await response.json(); } catch (_) {}
 
       if (response.ok) {
-        showStatus("Thank you - your enquiry has been received. We aim to reply within two working days.", "ok");
+        var code = body && body.code ? String(body.code) : "";
+        showStatus(
+          code
+            ? "Thank you - your enquiry has been received. Your reference code is " + code + ". Quote it when you contact us. We aim to reply within two working days."
+            : "Thank you - your enquiry has been received. We aim to reply within two working days.",
+          "ok"
+        );
         form.reset();
       } else if (response.status === 429) {
         showStatus(body.detail || "Too many enquiries. Please try again in a few minutes.", "error");

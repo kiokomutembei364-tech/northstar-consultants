@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Administrator sign in - NorthStar Procurement Consultants</title>
+<meta name="description" content="Sign in to the NorthStar administrator portal. Authorised administrators only.">
+<meta name="robots" content="noindex, nofollow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23b8862f' d='M12 1.5l2.4 8.1 8.1 2.4-8.1 2.4-2.4 8.1-2.4-8.1-8.1-2.4 8.1-2.4z'/%3E%3C/svg%3E">
+<script defer src="/boot.js"></script>
+<script defer src="/main.js"></script>
+<script defer src="/auth.js"></script>
+<script defer src="/forms.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="container site-header__inner">
+    <a class="brand" href="/" aria-label="NorthStar Procurement Consultants - home">
+      <svg class="brand__mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <circle class="ring" cx="20" cy="20" r="18" stroke="currentColor" stroke-width="1"/>
+        <path d="M20 4l3 13 13 3-13 3-3 13-3-13-13-3 13-3 3-13z" fill="currentColor"/>
+      </svg>
+      <span class="brand__text">
+        <span class="brand__name">NorthStar</span>
+        <span class="brand__tag">Procurement Consultants</span>
+      </span>
+    </a>
+    <a class="btn nav__cta" href="/">Back to site</a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="section section--tight">
+    <div class="container">
+      <div class="split">
+        <div class="split__content reveal">
+          <span class="eyebrow">Administrator portal</span>
+          <h2>Control room access</h2>
+          <p>
+            This portal is separate from the customer and employee portals and
+            is reserved for NorthStar administrators. Administrator accounts
+            are provisioned by management - there is no public registration.
+          </p>
+          <p class="form-note">
+            Administrator accounts can monitor both customer and employee
+            portals, manage every account, and control consultation requests.
+          </p>
+          <p class="form-note">
+            Employee? <a href="/employee/login">Employee sign in &rarr;</a>
+          </p>
+          <p class="form-note">
+            Customer? <a href="/login">Customer sign in &rarr;</a>
+          </p>
+        </div>
+
+        <div class="reveal reveal--d1">
+          <form class="form-card" id="login-form" data-portal="admin" data-endpoint="/api/auth/admin/login" novalidate>
+            <div id="login-step">
+            <h2 style="font-size: clamp(1.5rem, 2.6vw, 1.9rem); margin-bottom: 0.5rem;">Administrator sign in</h2>
+            <p class="form-note mb-4" style="font-size: 0.9rem;">
+              Enter your administrator username or email address, then your password.
+            </p>
+
+            <div class="form-grid">
+              <div class="field field--full">
+                <label for="login-identifier">Username or email <span>*</span></label>
+                <input id="login-identifier" name="identifier" type="text" autocomplete="username" placeholder="Enter your administrator username or email" required>
+              </div>
+
+              <div class="field field--full">
+                <label for="login-password">Password <span>*</span></label>
+                <input id="login-password" name="password" type="password" required minlength="6" autocomplete="current-password">
+              </div>
+
+              <div class="field field--full">
+                <label class="consent">
+                  <input id="login-remember" type="checkbox">
+                  Keep me signed in
+                </label>
+              </div>
+            </div>
+
+            <div class="mt-3">
+              <button class="btn btn--block" id="login-btn" type="submit">Sign in to admin portal</button>
+            </div>
+
+            <p class="form-note mt-3" style="text-align: center;">
+              Accounts are created by NorthStar management.
+            </p>
+            </div>
+
+            <div id="otp-step" hidden>
+              <h2 style="font-size: clamp(1.5rem, 2.6vw, 1.9rem); margin-bottom: 0.5rem;">Enter your code</h2>
+              <p class="form-note mb-4" id="otp-message" style="font-size: 0.9rem;">
+                For your security, we send a 6-digit code to the email address or phone number on your account.
+              </p>
+
+              <div class="form-grid">
+                <div class="field field--full">
+                  <label for="otp-code">6-digit verification code <span>*</span></label>
+                  <input id="otp-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required>
+                </div>
+              </div>
+
+              <div class="mt-3">
+                <button class="btn btn--block" id="otp-verify-btn" type="submit">Verify and sign in</button>
+              </div>
+
+              <p class="form-note mt-3" style="text-align: center;">
+                <button class="btn btn--ghost" id="otp-resend-btn" type="button">Resend code</button>
+              </p>
+              <p class="form-note" style="text-align: center;">
+                <button class="btn btn--ghost" id="otp-back-btn" type="button">Use a different account</button>
+              </p>
+            </div>
+
+            <div class="form-status" id="login-status" role="status" aria-live="polite"></div>
+          </form>
+
+          <p class="auth-legal">
+            By signing in, you agree to our
+            <a href="/terms" target="_blank" rel="noopener">Terms and Conditions</a>
+            and
+            <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-bottom" style="border-top: 0; padding-top: 1rem; justify-content: center;">
+      <p style="font-size: 0.8125rem; color: var(--muted); margin: 0;">
+        &copy; <span data-year>2026</span> NorthStar Procurement Consultants.
+      </p>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

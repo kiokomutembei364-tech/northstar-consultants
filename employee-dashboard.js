@@ -10,8 +10,14 @@
   var refreshBtn = document.getElementById("refresh-btn");
   var errorEl = document.getElementById("dashboard-error");
   var filterBtns = Array.from(document.querySelectorAll(".filter-btn"));
+  var adminLink = document.getElementById("admin-link");
+  var roleNote = document.getElementById("role-note");
+  var searchInput = document.getElementById("enquiry-search");
+  var searchClear = document.getElementById("search-clear");
+  var searchSummary = document.getElementById("search-summary");
+  var searchTimer = null;
 
-  var state = { filter: "all", items: [] };
+  var state = { filter: "all", items: [], query: "" };
 
   function clearError() {
     if (errorEl) {
@@ -49,9 +55,17 @@
         window.location.href = "/dashboard/customer";
         return;
       }
-      if (user.role !== "employee") {
+      if (user.role !== "employee" && user.role !== "admin") {
         window.location.href = "/employee/login?next=/dashboard/employee";
         return;
+      }
+      if (user.role === "admin") {
+        if (adminLink) adminLink.style.display = "";
+        if (roleNote) {
+          roleNote.style.display = "block";
+          roleNote.textContent =
+            "You are signed in as an administrator. This is the employee workspace; use the admin portal for account management and monitoring.";
+        }
       }
       var displayName = user.username || user.email || user.phone || "there";
       greetingEl.textContent = "Hi, " + displayName;
@@ -59,10 +73,12 @@
 
       var url = "/enquiries?limit=200";
       if (state.filter !== "all") url += "&status=" + encodeURIComponent(state.filter);
+      if (state.query) url += "&q=" + encodeURIComponent(state.query);
       var list = await NS.api(url);
       var data = await list.json();
       state.items = data.items || [];
       render(state.items);
+      updateSearchSummary(data);
 
       var counts = { total: state.items.length, new: 0, contacted: 0, closed: 0 };
       state.items.forEach(function (item) {
@@ -87,6 +103,21 @@
     });
   }
 
+  function updateSearchSummary(data) {
+    if (!searchSummary) return;
+    if (!state.query) {
+      searchSummary.hidden = true;
+      searchSummary.textContent = "";
+      return;
+    }
+    var shown = state.items.length;
+    var total = data && typeof data.total === "number" ? data.total : shown;
+    searchSummary.hidden = false;
+    searchSummary.textContent = shown === 0
+      ? 'No enquiries match "' + state.query + '". Try a different code, name, email or word.'
+      : "Showing " + shown + " of " + total + ' matching enquiries for "' + state.query + '".';
+  }
+
   function render(items) {
     if (!rowsEl) return;
     rowsEl.innerHTML = "";
@@ -97,6 +128,13 @@
     if (emptyEl) emptyEl.style.display = "none";
     items.forEach(function (item) {
       var tr = document.createElement("tr");
+
+      var codeCell = document.createElement("td");
+      var code = document.createElement("span");
+      code.className = "enquiry-code";
+      code.textContent = item.code || "-";
+      code.title = "Enquiry reference code";
+      codeCell.appendChild(code);
 
       var from = document.createElement("td");
       from.className = "cell-name";
@@ -159,6 +197,7 @@
         hour: "2-digit", minute: "2-digit",
       });
 
+      tr.appendChild(codeCell);
       tr.appendChild(from);
       tr.appendChild(email);
       tr.appendChild(service);
@@ -184,6 +223,39 @@
     } catch (_) {
       showError("Could not update status. Please try again.");
     }
+  }
+
+  function syncClearButton() {
+    if (searchClear) searchClear.hidden = !state.query;
+  }
+
+  if (searchInput) {
+    searchInput.addEventListener("input", function () {
+      state.query = searchInput.value.trim();
+      syncClearButton();
+      if (searchTimer) window.clearTimeout(searchTimer);
+      searchTimer = window.setTimeout(load, 300);
+    });
+    searchInput.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") {
+        searchInput.value = "";
+        state.query = "";
+        syncClearButton();
+        load();
+      }
+    });
+  }
+
+  if (searchClear) {
+    searchClear.addEventListener("click", function () {
+      if (searchInput) {
+        searchInput.value = "";
+        searchInput.focus();
+      }
+      state.query = "";
+      syncClearButton();
+      load();
+    });
   }
 
   filterBtns.forEach(function (btn) {

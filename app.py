@@ -1,8 +1,9 @@
-"""NorthStar Procurement Consultants - FastAPI backend with dual-portal auth.
+"""NorthStar Procurement Consultants - FastAPI backend with three-portal auth.
 
 Customers and employees register and sign in with a unique username or
-registered email address, plus password (minimum 6 characters). Sessions are
-signed, HttpOnly cookies.
+registered email address, plus password (minimum 6 characters). Administrators
+use a separate portal and are provisioned from the server environment. Sessions
+are signed, HttpOnly cookies.
 
 Run locally:
     uvicorn app:app --host 0.0.0.0 --port 8000 --env-file
@@ -63,6 +64,11 @@ SITE_VERSION = "1.1.0"
 
 MAX_MESSAGE = 4000
 
+# Enquiry reference codes are short, human-readable and unambiguous when read
+# aloud or typed from a screenshot: no 0/O or 1/I/L look-alikes.
+ENQUIRY_CODE_PREFIX = "NS-"
+ENQUIRY_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
 # Static files the public site may expose. Everything else (Python source,
 # the SQLite database, dotfiles, deploy configs) is blocked in middleware.
 SAFE_STATIC_EXTENSIONS = {
@@ -105,10 +111,15 @@ def is_private_path(raw_path: str) -> bool:
     return False
 
 ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
+ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "").strip()
 IS_PRODUCTION = os.environ.get("ENV", "").lower() == "production" or bool(
     os.environ.get("RENDER")
 )
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
+# When the operator supplies ADMIN_PASSWORD explicitly, keep the provisioned
+# administrator account in step with it on every start. Without an explicit
+# value a development password is generated and only used to seed the account.
+ADMIN_PASSWORD_FROM_ENV = bool(ADMIN_PASSWORD)
 
 
 def _load_or_create_session_secret() -> str:
@@ -236,24 +247,48 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+def _users_table_sql(name: str = "users") -> str:
+    return f"""
+    CREATE TABLE IF NOT EXISTS {name} (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        username      TEXT,
+        email         TEXT UNIQUE,
+        phone         TEXT UNIQUE,
+        country_code  TEXT,
+        password_hash TEXT NOT NULL,
+        role          TEXT NOT NULL
+                      CHECK (role IN ('customer', 'employee', 'admin')),
+        is_active     INTEGER NOT NULL DEFAULT 1,
+        created_at    TEXT NOT NULL,
+        last_login    TEXT
+    );
+    """
+
+
+def generate_enquiry_code(length: int = 6) -> str:
+    """Return a new random enquiry reference such as NS-7K4Q2M."""
+    body = "".join(
+        secrets.choice(ENQUIRY_CODE_ALPHABET) for _ in range(length)
+    )
+    return f"{ENQUIRY_CODE_PREFIX}{body}"
+
+
+def _unique_enquiry_code(conn: sqlite3.Connection) -> str:
+    """Generate a code that is not already used by another enquiry."""
+    while True:
+        code = generate_enquiry_code()
+        exists = conn.execute(
+            "SELECT 1 FROM enquiries WHERE code = ?", (code,)
+        ).fetchone()
+        if not exists:
+            return code
+
+
 def init_db() -> None:
     with connect() as conn:
         conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                id            INTEGER PRIMARY KEY AUTOINCREMENT,
-                username      TEXT,
-                email         TEXT UNIQUE,
-                phone         TEXT UNIQUE,
-                country_code  TEXT,
-                password_hash TEXT NOT NULL,
-                role          TEXT NOT NULL
-                              CHECK (role IN ('customer', 'employee')),
-                is_active     INTEGER NOT NULL DEFAULT 1,
-                created_at    TEXT NOT NULL,
-                last_login    TEXT
-            );
-
+            _users_table_sql()
+            + """
             CREATE TABLE IF NOT EXISTS enquiries (
                 id            INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id       INTEGER,
@@ -297,24 +332,25 @@ def init_db() -> None:
                 entity_id     INTEGER,
                 FOREIGN KEY (user_id) REFERENCES users(id)
             );
-
-            CREATE INDEX IF NOT EXISTS idx_users_email    ON users(email);
-            CREATE INDEX IF NOT EXISTS idx_users_phone    ON users(phone);
-            CREATE INDEX IF NOT EXISTS idx_enquiries_user ON enquiries(user_id);
-            CREATE INDEX IF NOT EXISTS idx_enquiries_created
-                ON enquiries (created_at DESC);
-            CREATE INDEX IF NOT EXISTS idx_enquiries_status
-                ON enquiries (status);
-            CREATE INDEX IF NOT EXISTS idx_otp_expires
-                ON otp_challenges (expires_at);
-            CREATE INDEX IF NOT EXISTS idx_activity_created
-                ON activity_log(created_at DESC);
-            CREATE INDEX IF NOT EXISTS idx_activity_user
-                ON activity_log(user_id);
-            CREATE INDEX IF NOT EXISTS idx_activity_portal
-                ON activity_log(portal);
             """
         )
+        # Reference codes were added after launch. Add the column, backfill any
+        # enquiries that predate it, then make the column unique. Each client
+        # can quote this code when contacting us about an enquiry.
+        enquiry_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(enquiries)")
+        }
+        if "code" not in enquiry_columns:
+            conn.execute("ALTER TABLE enquiries ADD COLUMN code TEXT")
+        missing_codes = conn.execute(
+            "SELECT id FROM enquiries WHERE code IS NULL OR code = ''"
+        ).fetchall()
+        for row in missing_codes:
+            conn.execute(
+                "UPDATE enquiries SET code = ? WHERE id = ?",
+                (_unique_enquiry_code(conn), row["id"]),
+            )
+
         # Existing databases predate usernames. Add the column in place and
         # enforce uniqueness with an index so two accounts can never share a
         # username (case-insensitively). Null usernames remain allowed for
@@ -324,9 +360,60 @@ def init_db() -> None:
         }
         if "username" not in columns:
             conn.execute("ALTER TABLE users ADD COLUMN username TEXT")
-        conn.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username "
-            "ON users(username COLLATE NOCASE) WHERE username IS NOT NULL"
+
+        # Databases created before the administrator portal existed carry a
+        # CHECK constraint that only allows customer/employee. Rebuild the
+        # table in place so the new role can be stored, preserving every row.
+        schema_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'"
+        ).fetchone()
+        schema_sql = (schema_row["sql"] or "") if schema_row else ""
+        if "'admin'" not in schema_sql:
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute("DROP TABLE IF EXISTS users_new")
+            conn.executescript(
+                _users_table_sql("users_new")
+                + """
+                INSERT INTO users_new
+                    (id, username, email, phone, country_code, password_hash,
+                     role, is_active, created_at, last_login)
+                SELECT id, username, email, phone, country_code, password_hash,
+                       role, is_active, created_at, last_login
+                FROM users;
+
+                DROP TABLE users;
+                ALTER TABLE users_new RENAME TO users;
+                """
+            )
+            print(
+                "[northstar] Upgraded the users table to support "
+                "administrator accounts."
+            )
+
+        conn.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS idx_users_email    ON users(email);
+            CREATE INDEX IF NOT EXISTS idx_users_phone    ON users(phone);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username
+                ON users(username COLLATE NOCASE)
+                WHERE username IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_enquiries_user ON enquiries(user_id);
+            CREATE INDEX IF NOT EXISTS idx_enquiries_created
+                ON enquiries (created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_enquiries_status
+                ON enquiries (status);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_enquiries_code
+                ON enquiries (code)
+                WHERE code IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_otp_expires
+                ON otp_challenges (expires_at);
+            CREATE INDEX IF NOT EXISTS idx_activity_created
+                ON activity_log(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_activity_user
+                ON activity_log(user_id);
+            CREATE INDEX IF NOT EXISTS idx_activity_portal
+                ON activity_log(portal);
+            """
         )
 
 
@@ -459,6 +546,91 @@ def verify_password(plain: str, hashed: str) -> bool:
         )
     except (ValueError, TypeError):
         return False
+
+
+def seed_admin_account() -> None:
+    """Create or refresh the operator-provisioned administrator account.
+
+    Administrators are not self-service: the account exists because the
+    server environment supplies ADMIN_USER and ADMIN_PASSWORD. When an
+    explicit ADMIN_PASSWORD is configured the password is kept in step with
+    it, so the admin portal remains recoverable after a database reset.
+    """
+    desired = (ADMIN_USER or "admin").strip().lower()
+    if not (
+        3 <= len(desired) <= 30
+        and USERNAME_RE.fullmatch(desired)
+        and re.search(r"[a-z]", desired)
+    ):
+        desired = "admin"
+
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM users WHERE username = ? COLLATE NOCASE", (desired,)
+        ).fetchone()
+        if row and row["role"] != "admin":
+            # Never take over an existing customer or employee account.
+            base = desired
+            counter = 1
+            while True:
+                candidate = (base + str(counter))[:30]
+                taken = conn.execute(
+                    "SELECT id FROM users WHERE username = ? COLLATE NOCASE",
+                    (candidate,),
+                ).fetchone()
+                if not taken:
+                    desired = candidate
+                    row = None
+                    break
+                counter += 1
+
+        if row:
+            if ADMIN_PASSWORD_FROM_ENV and not verify_password(
+                ADMIN_PASSWORD, row["password_hash"]
+            ):
+                conn.execute(
+                    "UPDATE users SET password_hash = ?, is_active = 1 "
+                    "WHERE id = ?",
+                    (hash_password(ADMIN_PASSWORD), row["id"]),
+                )
+                print(
+                    "[northstar] Administrator password synchronised from "
+                    "ADMIN_PASSWORD."
+                )
+            return
+
+        email = ADMIN_EMAIL or f"{desired}@northstar.local"
+        if conn.execute(
+            "SELECT id FROM users WHERE email = ? COLLATE NOCASE", (email,)
+        ).fetchone():
+            email = f"{desired}.{secrets.token_hex(3)}@northstar.local"
+        created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        cursor = conn.execute(
+            """
+            INSERT INTO users
+                (username, email, phone, country_code, password_hash,
+                 role, is_active, created_at)
+            VALUES (?, ?, NULL, NULL, ?, 'admin', 1, ?)
+            """,
+            (desired, email, hash_password(ADMIN_PASSWORD), created_at),
+        )
+        admin_id = cursor.lastrowid
+        conn.execute(
+            """
+            INSERT INTO activity_log
+                (created_at, user_id, actor, role, portal, event_type,
+                 summary, entity_type, entity_id)
+            VALUES (?, ?, ?, 'admin', 'admin', 'registration', ?, 'user', ?)
+            """,
+            (
+                created_at,
+                admin_id,
+                desired,
+                f"{desired} provisioned as administrator",
+                admin_id,
+            ),
+        )
+        print(f"[northstar] Administrator account ready: {desired}")
 
 
 # ---------------------------------------------------------------------------
@@ -709,6 +881,11 @@ class StatusUpdate(BaseModel):
     status: Literal["new", "contacted", "closed"]
 
 
+class AdminUserUpdate(BaseModel):
+    role: Literal["customer", "employee", "admin"] | None = None
+    is_active: bool | None = None
+
+
 class EnquiryIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     email: EmailStr
@@ -802,6 +979,7 @@ otp_limiter = RateLimiter(limit=20, window_seconds=600)
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    seed_admin_account()
     yield
 
 
@@ -980,6 +1158,7 @@ def _deliver_via_resend(message: EmailMessage) -> None:
 
 def _send_enquiry_notification(
     enquiry_id: int,
+    code: str,
     name: str,
     email: str,
     organisation: str | None,
@@ -996,13 +1175,16 @@ def _send_enquiry_notification(
         return
     safe_name = re.sub(r"[\r\n]+", " ", name).strip()[:80]
     notification = EmailMessage()
-    notification["Subject"] = f"New consultation request from {safe_name}"
+    notification["Subject"] = (
+        f"New consultation request {code} from {safe_name}"
+    )
     notification["From"] = SMTP_FROM
     notification["To"] = NOTIFY_EMAIL
     notification["Reply-To"] = email
     notification.set_content(
-        f"""New consultation request #{enquiry_id}
+        f"""New consultation request {code} (#{enquiry_id})
 
+Reference:    {code}
 Name:         {name}
 Email:        {email}
 Organisation: {organisation or "-"}
@@ -1345,8 +1527,9 @@ def chat_reply(message: str) -> dict[str, object]:
                 "Customers can register or sign in at /register and /login "
                 "with a unique username, registered email and password. "
                 "Sign in with either username or email. Your portal shows "
-                "your enquiries and status updates; you can also change "
-                "your password."
+                "your enquiries and status updates, and every enquiry has a "
+                "reference code (for example NS-7K4Q2M) that you can quote "
+                "when you contact us. You can also change your password."
             ),
             "actions": [customer, book, agent],
             "handoff_recommended": False,
@@ -1358,7 +1541,9 @@ def chat_reply(message: str) -> dict[str, object]:
                 "Employees use /employee/register or /employee/login. "
                 "Registration is invite-gated and requires a unique username, "
                 "email, password and invite code. Employees can update "
-                "enquiries, use filters and export CSV, and change password."
+                "enquiries, use filters and export CSV, and change password. "
+                "The administrator portal is separate and is not used by "
+                "employees."
             ),
             "actions": [{"label": "Employee login", "href": "/employee/login"}, agent],
             "handoff_recommended": False,
@@ -1367,12 +1552,16 @@ def chat_reply(message: str) -> dict[str, object]:
     if "admin" in text or "monitor" in text:
         return {
             "reply": (
-                "Admin is at /admin for signed-in employee-role accounts. "
-                "It shows customer and employee portal activity, recent "
-                "events, enquiries, status changes, filters, CSV export, "
-                "and chat handoffs. Customer accounts cannot access it."
+                "Administrators have their own portal at /admin with a "
+                "separate sign-in page, /admin/login. Administrators can see "
+                "customer and employee activity, manage every account, update "
+                "or delete enquiries, export CSV, and review chat handoffs. "
+                "Employee accounts cannot open the admin portal."
             ),
-            "actions": [agent, book],
+            "actions": [
+                {"label": "Admin sign in", "href": "/admin/login"},
+                agent,
+            ],
             "handoff_recommended": False,
         }
 
@@ -1657,7 +1846,17 @@ def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONRespo
         raise HTTPException(status_code=401, detail="Invalid credentials.")
 
     if row["role"] != portal:
-        if portal == "customer":
+        if row["role"] == "admin":
+            detail = (
+                "This is an administrator account. Please use the "
+                "administrator portal at /admin/login."
+            )
+        elif portal == "admin":
+            detail = (
+                f"This is a {row['role']} account. Please use the "
+                f"{row['role']} portal."
+            )
+        elif portal == "customer":
             detail = (
                 "This is an employee account. Please use the employee portal."
             )
@@ -1740,6 +1939,11 @@ def login(payload: LoginIn, request: Request):
 @app.post("/api/auth/employee/login")
 def employee_login(payload: LoginIn, request: Request):
     return _login_account(payload, request, "employee")
+
+
+@app.post("/api/auth/admin/login")
+def admin_login(payload: LoginIn, request: Request):
+    return _login_account(payload, request, "admin")
 
 
 @app.post("/api/auth/otp/verify")
@@ -2090,9 +2294,9 @@ def chat_handoff(payload: ChatHandoffIn, request: Request):
 
 @app.get("/api/admin/overview")
 def admin_overview(
-    _user: dict = Depends(require_role(("employee",))),
+    user: dict = Depends(require_role(("admin",))),
 ) -> dict[str, object]:
-    """Monitor customer + employee portals and recent activity (staff only)."""
+    """Full monitoring view for administrators only."""
     now = datetime.now(timezone.utc)
     today = now.isoformat(timespec="seconds")
     today_date = today[:10]
@@ -2140,6 +2344,22 @@ def admin_overview(
                 """
             ).fetchall()
         ]
+        admins = [
+            dict(row)
+            for row in conn.execute(
+                """
+                SELECT u.id, u.username, u.email, u.role, u.is_active,
+                       u.created_at, u.last_login,
+                       (SELECT MAX(a.created_at)
+                        FROM activity_log a
+                        WHERE a.user_id = u.id) AS last_activity_at
+                FROM users u
+                WHERE u.role = 'admin'
+                ORDER BY datetime(u.created_at) DESC, u.id DESC
+                LIMIT 100
+                """
+            ).fetchall()
+        ]
         recent_activity = [
             dict(row)
             for row in conn.execute(
@@ -2159,6 +2379,9 @@ def admin_overview(
         total_employees = scalar(
             conn, "SELECT COUNT(*) FROM users WHERE role = 'employee'"
         )
+        total_admins = scalar(
+            conn, "SELECT COUNT(*) FROM users WHERE role = 'admin'"
+        )
         active_customers = scalar(
             conn,
             "SELECT COUNT(*) FROM users "
@@ -2168,6 +2391,11 @@ def admin_overview(
             conn,
             "SELECT COUNT(*) FROM users "
             "WHERE role = 'employee' AND is_active = 1",
+        )
+        active_admins = scalar(
+            conn,
+            "SELECT COUNT(*) FROM users "
+            "WHERE role = 'admin' AND is_active = 1",
         )
         registered_today = scalar(
             conn,
@@ -2223,9 +2451,11 @@ def admin_overview(
     stats = {
         "customers": total_customers,
         "employees": total_employees,
-        "total_users": total_customers + total_employees,
+        "admins": total_admins,
+        "total_users": total_customers + total_employees + total_admins,
         "active_customers": active_customers,
         "active_employees": active_employees,
+        "active_admins": active_admins,
         "registered_today": registered_today,
         "customers_registered_today": customers_registered_today,
         "employees_registered_today": employees_registered_today,
@@ -2245,8 +2475,198 @@ def admin_overview(
         "stats": stats,
         "customers": customers,
         "employees": employees,
+        "admins": admins,
         "recent_activity": recent_activity,
     }
+
+
+def _other_active_admins(
+    conn: sqlite3.Connection, exclude_id: int | None = None
+) -> int:
+    if exclude_id is None:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = 1"
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM users "
+            "WHERE role = 'admin' AND is_active = 1 AND id != ?",
+            (exclude_id,),
+        ).fetchone()
+    return int(row[0]) if row else 0
+
+
+@app.get("/api/admin/users")
+def admin_list_users(
+    _user: dict = Depends(require_role(("admin",))),
+) -> dict[str, object]:
+    """Every account, with role and status, for administrator management."""
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, username, email, role, is_active, created_at, last_login
+            FROM users
+            ORDER BY
+                CASE role WHEN 'admin' THEN 0 WHEN 'employee' THEN 1 ELSE 2 END,
+                datetime(created_at) DESC,
+                id DESC
+            """
+        ).fetchall()
+    return {"ok": True, "items": [dict(row) for row in rows]}
+
+
+@app.patch("/api/admin/users/{user_id}")
+def admin_update_user(
+    user_id: int,
+    payload: AdminUserUpdate,
+    request: Request,
+    user: dict = Depends(require_role(("admin",))),
+) -> dict[str, object]:
+    """Promote, demote, activate or deactivate any account (admin only)."""
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+    if payload.role is None and payload.is_active is None:
+        raise HTTPException(
+            status_code=400, detail="Choose a role or an account status."
+        )
+
+    with connect() as conn:
+        target = conn.execute(
+            "SELECT id, username, email, phone, role, is_active "
+            "FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Account not found.")
+
+        new_role = payload.role if payload.role is not None else target["role"]
+        new_active = (
+            (1 if payload.is_active else 0)
+            if payload.is_active is not None
+            else target["is_active"]
+        )
+
+        if target["id"] == user["id"]:
+            if new_role != "admin":
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "You cannot remove your own administrator access. "
+                        "Promote another administrator first."
+                    ),
+                )
+            if not new_active:
+                raise HTTPException(
+                    status_code=400,
+                    detail="You cannot deactivate your own administrator account.",
+                )
+
+        if target["role"] == "admin" and (
+            new_role != "admin" or not new_active
+        ):
+            if _other_active_admins(conn, exclude_id=target["id"]) == 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="At least one active administrator must remain.",
+                )
+
+        conn.execute(
+            "UPDATE users SET role = ?, is_active = ? WHERE id = ?",
+            (new_role, new_active, target["id"]),
+        )
+
+        changes = []
+        if new_role != target["role"]:
+            changes.append(f"role {target['role']} -> {new_role}")
+        if new_active != target["is_active"]:
+            changes.append(
+                "activated" if new_active else "deactivated"
+            )
+        summary = (
+            f"Administrator {user.get('username') or user.get('email')} "
+            f"updated {target['username'] or target['email'] or ('user #' + str(target['id']))}"
+        )
+        if changes:
+            summary += ": " + ", ".join(changes)
+        record_activity(
+            conn,
+            event_type="user_updated",
+            summary=summary,
+            portal="admin",
+            user_id=user["id"],
+            actor=user.get("username") or user.get("email") or "admin",
+            role="admin",
+            entity_type="user",
+            entity_id=target["id"],
+        )
+
+    return {
+        "ok": True,
+        "id": user_id,
+        "role": new_role,
+        "is_active": bool(new_active),
+    }
+
+
+@app.delete("/api/admin/users/{user_id}")
+def admin_delete_user(
+    user_id: int,
+    request: Request,
+    user: dict = Depends(require_role(("admin",))),
+) -> dict[str, object]:
+    """Delete an account and detach its historical records (admin only)."""
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+    if user_id == user["id"]:
+        raise HTTPException(
+            status_code=400,
+            detail="You cannot delete your own administrator account.",
+        )
+
+    with connect() as conn:
+        target = conn.execute(
+            "SELECT id, username, email, role, is_active FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        if (
+            target["role"] == "admin"
+            and target["is_active"]
+            and _other_active_admins(conn, exclude_id=target["id"]) == 0
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="At least one active administrator must remain.",
+            )
+
+        # Keep enquiries and the audit trail, but remove the account link.
+        conn.execute(
+            "UPDATE enquiries SET user_id = NULL WHERE user_id = ?", (user_id,)
+        )
+        conn.execute(
+            "UPDATE activity_log SET user_id = NULL WHERE user_id = ?", (user_id,)
+        )
+        conn.execute(
+            "DELETE FROM otp_challenges WHERE user_id = ?", (user_id,)
+        )
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        record_activity(
+            conn,
+            event_type="user_deleted",
+            summary=(
+                f"Administrator {user.get('username') or user.get('email')} "
+                f"deleted {target['username'] or target['email'] or ('user #' + str(user_id))}"
+            ),
+            portal="admin",
+            user_id=user["id"],
+            actor=user.get("username") or user.get("email") or "admin",
+            role="admin",
+            entity_type="user",
+            entity_id=user_id,
+        )
+
+    return {"ok": True, "id": user_id}
 
 
 # ---------------------------------------------------------------------------
@@ -2277,13 +2697,15 @@ def create_enquiry(request: Request, payload: EnquiryIn = Body(...)) -> JSONResp
 
     created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with connect() as conn:
+        code = _unique_enquiry_code(conn)
         cursor = conn.execute(
             """
             INSERT INTO enquiries
-                (user_id, name, email, organisation, service, message, status, ip_hash, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'new', ?, ?)
+                (code, user_id, name, email, organisation, service, message, status, ip_hash, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)
             """,
             (
+                code,
                 user_id,
                 payload.name,
                 str(payload.email),
@@ -2310,10 +2732,11 @@ def create_enquiry(request: Request, payload: EnquiryIn = Body(...)) -> JSONResp
             entity_id=enquiry_id,
         )
 
-    print(f"[northstar] New enquiry #{enquiry_id} from {payload.email}")
+    print(f"[northstar] New enquiry {code} (#{enquiry_id}) from {payload.email}")
     try:
         _send_enquiry_notification(
             enquiry_id,
+            code,
             payload.name,
             str(payload.email),
             payload.organisation,
@@ -2324,13 +2747,14 @@ def create_enquiry(request: Request, payload: EnquiryIn = Body(...)) -> JSONResp
     except Exception as exc:
         # A delivery failure must not lose the enquiry itself.
         print(
-            f"[northstar] Enquiry notification failed for #{enquiry_id}: {exc}"
+            f"[northstar] Enquiry notification failed for {code}: {exc}"
         )
     return JSONResponse(
         status_code=201,
         content={
             "ok": True,
             "id": enquiry_id,
+            "code": code,
             "message": "Thank you. Your enquiry has been received.",
         },
     )
@@ -2343,17 +2767,39 @@ def list_enquiries(
     status_filter: Literal["all", "new", "contacted", "closed"] = Query(
         "all", alias="status"
     ),
+    q: str = Query("", max_length=120),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ) -> dict[str, object]:
-    where = ""
+    clauses: list[str] = []
     params: list[object] = []
     if user["role"] == "customer":
-        where = "WHERE user_id = ?"
-        params = [user["id"]]
-    elif status_filter != "all":
-        where = "WHERE status = ?"
-        params = [status_filter]
+        clauses.append("user_id = ?")
+        params.append(user["id"])
+    if status_filter != "all":
+        clauses.append("status = ?")
+        params.append(status_filter)
+
+    term = q.strip()
+    if term:
+        escaped = (
+            term.lower()
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        like = f"%{escaped}%"
+        clauses.append(
+            "(LOWER(code) LIKE ? ESCAPE '\\' "
+            "OR LOWER(name) LIKE ? ESCAPE '\\' "
+            "OR LOWER(email) LIKE ? ESCAPE '\\' "
+            "OR LOWER(COALESCE(organisation, '')) LIKE ? ESCAPE '\\' "
+            "OR LOWER(COALESCE(service, '')) LIKE ? ESCAPE '\\' "
+            "OR LOWER(message) LIKE ? ESCAPE '\\')"
+        )
+        params.extend([like] * 6)
+
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
 
     with connect() as conn:
         total = conn.execute(
@@ -2361,7 +2807,7 @@ def list_enquiries(
         ).fetchone()[0]
         rows = conn.execute(
             f"""
-            SELECT id, name, email, organisation, service, message,
+            SELECT id, code, name, email, organisation, service, message,
                    status, created_at
             FROM enquiries
             {where}
@@ -2376,6 +2822,7 @@ def list_enquiries(
         "total": total,
         "limit": limit,
         "offset": offset,
+        "query": term,
     }
 
 
@@ -2404,9 +2851,9 @@ def update_enquiry(
 ) -> dict[str, object]:
     if not same_origin(request):
         raise HTTPException(status_code=403, detail="Origin not allowed.")
-    if user["role"] not in ("employee",):
+    if user["role"] not in ("employee", "admin"):
         raise HTTPException(
-            status_code=403, detail="Employees only."
+            status_code=403, detail="Employees and administrators only."
         )
     with connect() as conn:
         cursor = conn.execute(
@@ -2419,14 +2866,48 @@ def update_enquiry(
             conn,
             event_type="status_updated",
             summary=f"Enquiry #{enquiry_id} marked {payload.status}",
-            portal="employee",
+            portal=user["role"],
             user_id=user["id"],
-            actor=user.get("username") or user.get("email") or "employee",
+            actor=user.get("username") or user.get("email") or user["role"],
             role=user["role"],
             entity_type="enquiry",
             entity_id=enquiry_id,
         )
     return {"ok": True, "id": enquiry_id, "status": payload.status}
+
+
+@app.delete("/api/enquiries/{enquiry_id}")
+def delete_enquiry(
+    enquiry_id: int,
+    request: Request,
+    user: dict = Depends(require_role(("admin",))),
+) -> dict[str, object]:
+    """Administrators can permanently remove an enquiry."""
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+    with connect() as conn:
+        target = conn.execute(
+            "SELECT id, name, email FROM enquiries WHERE id = ?",
+            (enquiry_id,),
+        ).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Enquiry not found.")
+        conn.execute("DELETE FROM enquiries WHERE id = ?", (enquiry_id,))
+        record_activity(
+            conn,
+            event_type="enquiry_deleted",
+            summary=(
+                f"Administrator {user.get('username') or user.get('email')} "
+                f"deleted enquiry #{enquiry_id}"
+            ),
+            portal="admin",
+            user_id=user["id"],
+            actor=user.get("username") or user.get("email") or "admin",
+            role="admin",
+            entity_type="enquiry",
+            entity_id=enquiry_id,
+        )
+    return {"ok": True, "id": enquiry_id}
 
 
 # ---------------------------------------------------------------------------
@@ -2438,11 +2919,19 @@ def auth_page(name: str) -> FileResponse:
     return FileResponse(PUBLIC_DIR / name, media_type="text/html")
 
 
+def home_for_role(role: str) -> str:
+    if role == "admin":
+        return "/admin"
+    if role == "employee":
+        return "/dashboard/employee"
+    return "/dashboard/customer"
+
+
 def login_page(request: Request):
     user = get_current_user(request)
     if user:
         return RedirectResponse(
-            url=f"/dashboard/{user['role']}", status_code=302
+            url=home_for_role(user["role"]), status_code=302
         )
     return auth_page("login.html")
 
@@ -2451,19 +2940,34 @@ def employee_login_page(request: Request):
     user = get_current_user(request)
     if user:
         return RedirectResponse(
-            url=f"/dashboard/{user['role']}", status_code=302
+            url=home_for_role(user["role"]), status_code=302
         )
     return auth_page("employee-login.html")
 
 
+def admin_login_page(request: Request):
+    user = get_current_user(request)
+    if user:
+        return RedirectResponse(
+            url=home_for_role(user["role"]), status_code=302
+        )
+    return auth_page("admin-login.html")
+
+
 app.add_api_route("/login", login_page, methods=["GET"])
 app.add_api_route("/employee/login", employee_login_page, methods=["GET"])
+app.add_api_route("/admin/login", admin_login_page, methods=["GET"])
 app.add_api_route(
     "/register", lambda: auth_page("register.html"), methods=["GET"]
 )
 app.add_api_route(
     "/employee/register",
     lambda: auth_page("employee-register.html"),
+    methods=["GET"],
+)
+app.add_api_route(
+    "/admin/register",
+    lambda: RedirectResponse(url="/admin/login", status_code=302),
     methods=["GET"],
 )
 
@@ -2520,6 +3024,8 @@ def customer_dashboard(request: Request):
         return RedirectResponse(
             url="/login?next=/dashboard/customer", status_code=302
         )
+    if user["role"] == "admin":
+        return RedirectResponse(url="/admin", status_code=302)
     if user["role"] != "customer":
         return RedirectResponse(url="/dashboard/employee", status_code=302)
     return auth_page("customer-dashboard.html")
@@ -2532,18 +3038,23 @@ def employee_dashboard(request: Request):
         return RedirectResponse(
             url="/employee/login?next=/dashboard/employee", status_code=302
         )
-    if user["role"] != "employee":
+    if user["role"] == "customer":
         return RedirectResponse(url="/dashboard/customer", status_code=302)
+    # Administrators may open the employee workspace to manage enquiries.
     return auth_page("employee-dashboard.html")
 
 
 @app.get("/admin")
 def admin_portal(request: Request):
-    """Staff admin view with filters and CSV export."""
+    """Administrator-only control room."""
     user = get_current_user(request)
     if not user:
-        return RedirectResponse(url="/employee/login?next=/admin", status_code=302)
-    if user["role"] != "employee":
+        return RedirectResponse(
+            url="/admin/login?next=/admin", status_code=302
+        )
+    if user["role"] == "employee":
+        return RedirectResponse(url="/dashboard/employee", status_code=302)
+    if user["role"] != "admin":
         return RedirectResponse(url="/dashboard/customer", status_code=302)
     return auth_page("admin.html")
 
@@ -2568,6 +3079,11 @@ def legacy_admin_dashboard():
 @app.get("/employee-login.html")
 def legacy_employee_login():
     return RedirectResponse(url="/employee/login", status_code=302)
+
+
+@app.get("/admin-login.html")
+def legacy_admin_login():
+    return RedirectResponse(url="/admin/login", status_code=302)
 
 
 @app.get("/employee-register.html")

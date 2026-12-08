@@ -32,7 +32,7 @@
     <div style="display: flex; align-items: center; gap: 1rem;">
       <span id="user-greeting" style="font-size: 0.875rem; color: var(--muted);"></span>
       <a class="btn btn--ghost" href="/account/password">Change password</a>
-      <a class="btn btn--ghost" href="/dashboard/employee">Employee portal</a>
+      <a class="btn btn--ghost" href="/dashboard/employee">Employee workspace</a>
       <a class="btn btn--ghost" href="/">Back to site</a>
       <button class="btn btn--ghost" id="logout-btn">Sign out</button>
     </div>
@@ -45,9 +45,13 @@
       <div class="admin-top">
         <div class="admin-top__title">
           <h1>Admin portal</h1>
-          <p>Monitor customer and employee activity, consultation requests, status changes, recent events, filters, and CSV export.</p>
+          <p>Administrator control room: monitor customer and employee activity, manage every account, control consultation requests, review events, export CSV, and manage the administrator team.</p>
         </div>
         <div class="admin-top__actions">
+          <div class="enquiry-search">
+            <input id="enquiry-search" type="search" placeholder="Search code, client, email or text" aria-label="Search enquiries by reference code, client name, email or message" autocomplete="off">
+            <button class="enquiry-search__clear" id="search-clear" type="button" hidden>Clear</button>
+          </div>
           <div class="filters">
             <button class="filter-btn is-active" data-status="all">All</button>
             <button class="filter-btn" data-status="new">New</button>
@@ -62,6 +66,7 @@
       <div class="admin-stats" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));">
         <div class="stat-pill"><div class="stat-pill__value" data-count-for="customers">-</div><div class="stat-pill__label">Customers</div></div>
         <div class="stat-pill"><div class="stat-pill__value" data-count-for="employees">-</div><div class="stat-pill__label">Employees</div></div>
+        <div class="stat-pill"><div class="stat-pill__value" data-count-for="admins">-</div><div class="stat-pill__label">Administrators</div></div>
         <div class="stat-pill"><div class="stat-pill__value" data-count-for="total">-</div><div class="stat-pill__label">Total enquiries</div></div>
         <div class="stat-pill"><div class="stat-pill__value" data-count-for="new">-</div><div class="stat-pill__label">New</div></div>
         <div class="stat-pill"><div class="stat-pill__value" data-count-for="contacted">-</div><div class="stat-pill__label">In progress</div></div>
@@ -74,14 +79,20 @@
 
       <section style="margin-top: 2rem;" aria-labelledby="customer-portal-title">
         <div class="admin-top" style="margin-bottom: 1rem; padding-bottom: 1rem;"><div class="admin-top__title"><h2 id="customer-portal-title">Customer portal</h2><p>Registration, sign-in, consultation and enquiry activity for clients.</p></div></div>
-        <div class="table-wrap"><table class="admin-table"><thead><tr><th>Customer</th><th>Email</th><th>Status</th><th>Registered</th><th>Last sign-in</th><th>Enquiries</th><th>Last enquiry</th><th>Last activity</th></tr></thead><tbody id="admin-customer-rows"></tbody></table></div>
+        <div class="table-wrap"><table class="admin-table"><thead><tr><th>Customer</th><th>Email</th><th>Status</th><th>Registered</th><th>Last sign-in</th><th>Enquiries</th><th>Last enquiry</th><th>Last activity</th><th>Controls</th></tr></thead><tbody id="admin-customer-rows"></tbody></table></div>
         <div class="admin-empty" id="admin-customer-empty" style="display: none;"><p>No customers have registered yet.</p></div>
       </section>
 
       <section style="margin-top: 2rem;" aria-labelledby="employee-portal-title">
         <div class="admin-top" style="margin-bottom: 1rem; padding-bottom: 1rem;"><div class="admin-top__title"><h2 id="employee-portal-title">Employee portal</h2><p>Staff registration, sign-in, password and enquiry-management activity.</p></div></div>
-        <div class="table-wrap"><table class="admin-table"><thead><tr><th>Employee</th><th>Email</th><th>Status</th><th>Registered</th><th>Last sign-in</th><th>Last activity</th></tr></thead><tbody id="admin-employee-rows"></tbody></table></div>
+        <div class="table-wrap"><table class="admin-table"><thead><tr><th>Employee</th><th>Email</th><th>Status</th><th>Registered</th><th>Last sign-in</th><th>Last activity</th><th>Controls</th></tr></thead><tbody id="admin-employee-rows"></tbody></table></div>
         <div class="admin-empty" id="admin-employee-empty" style="display: none;"><p>No employees have registered yet.</p></div>
+      </section>
+
+      <section style="margin-top: 2rem;" aria-labelledby="admin-portal-title">
+        <div class="admin-top" style="margin-bottom: 1rem; padding-bottom: 1rem;"><div class="admin-top__title"><h2 id="admin-portal-title">Administrators</h2><p>Full-power accounts. Promote, deactivate or remove administrators here.</p></div></div>
+        <div class="table-wrap"><table class="admin-table"><thead><tr><th>Administrator</th><th>Email</th><th>Status</th><th>Registered</th><th>Last sign-in</th><th>Last activity</th><th>Controls</th></tr></thead><tbody id="admin-admin-rows"></tbody></table></div>
+        <div class="admin-empty" id="admin-admin-empty" style="display: none;"><p>No administrator accounts found.</p></div>
       </section>
 
       <section style="margin-top: 2rem;" aria-labelledby="activity-title">
@@ -96,17 +107,20 @@
       <div class="admin-toolbar" style="margin-bottom: 1rem;">
         <label style="font-size: 0.8125rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em;">Change an enquiry&rsquo;s status below - the customer sees the update immediately.</label>
       </div>
+      <p class="enquiry-search-hint" id="admin-search-summary" hidden></p>
 
       <div class="table-wrap">
         <table class="admin-table">
           <thead>
             <tr>
+              <th>Code</th>
               <th>From</th>
               <th>Email</th>
               <th>Service</th>
               <th>Message</th>
               <th>Status</th>
               <th>Received</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody id="admin-rows"></tbody>
@@ -118,7 +132,8 @@
       </div>
 
       <p class="admin-note">
-        Admin access is limited to signed-in NorthStar staff. Export the current
+        Administrator access is separate from the employee portal. Administrators
+        can manage accounts and permanently remove enquiries. Export the current
         filtered view to CSV for reporting or handover.
       </p>
       </section>

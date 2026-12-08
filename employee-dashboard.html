@@ -33,7 +33,7 @@
       <span id="user-greeting" style="font-size: 0.875rem; color: var(--muted);"></span>
       <a class="btn btn--ghost" href="/account/password">Change password</a>
       <a class="btn btn--ghost" href="/">Back to site</a>
-      <a class="btn btn--ghost" href="/admin">Admin portal</a>
+      <a class="btn btn--ghost" id="admin-link" href="/admin" style="display: none;">Admin portal</a>
       <button class="btn btn--ghost" id="logout-btn">Sign out</button>
     </div>
   </div>
@@ -45,9 +45,13 @@
       <div class="admin-top">
         <div class="admin-top__title">
           <h1>Employee portal</h1>
-          <p>Manage customer enquiries and update their status.</p>
+          <p>Search customer enquiries by reference code, name, email or text, then update their status.</p>
         </div>
         <div class="admin-top__actions">
+          <div class="enquiry-search">
+            <input id="enquiry-search" type="search" placeholder="Search code, name, email or text" aria-label="Search enquiries by reference code, name, email or message" autocomplete="off">
+            <button class="enquiry-search__clear" id="search-clear" type="button" hidden>Clear</button>
+          </div>
           <div class="filters">
             <button class="filter-btn is-active" data-status="all">All</button>
             <button class="filter-btn" data-status="new">New</button>
@@ -58,6 +62,10 @@
           <a class="btn" href="/contact#book">New enquiry &rarr;</a>
         </div>
       </div>
+
+      <p class="enquiry-search-hint" id="search-summary" hidden></p>
+
+      <p class="form-note" id="role-note" style="display: none; margin-bottom: 1rem;"></p>
 
       <div class="admin-stats">
         <div class="stat-pill">
@@ -88,6 +96,7 @@
         <table class="admin-table">
           <thead>
             <tr>
+              <th>Code</th>
               <th>From</th>
               <th>Email</th>
               <th>Service</th>
@@ -101,12 +110,14 @@
       </div>
 
       <div class="admin-empty" id="employee-empty" style="display: none;">
-        <p>No enquiries match the current filter.</p>
+        <p>No enquiries match your search or filter.</p>
       </div>
 
       <p class="admin-note">
-        Customer enquiries arrive through the website contact form. Use the status
-        dropdown to keep customers informed as work progresses.
+        Customer enquiries arrive through the website contact form. Every enquiry
+        has a unique reference code. Search by code, name, email, service or message
+        words, then use the status dropdown to keep customers informed as work
+        progresses.
       </p>
     </div>
   </section>

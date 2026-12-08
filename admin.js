@@ -1,7 +1,8 @@
-/* NorthStar - admin dashboard */
+/* NorthStar - administrator dashboard */
 (function () {
   "use strict";
 
+  var NS = window.NorthStarAuth;
   var tbody = document.getElementById("admin-rows");
   var empty = document.getElementById("admin-empty");
   var errorBox = document.getElementById("admin-error");
@@ -10,8 +11,13 @@
   var exportBtn = document.getElementById("export-btn");
   var greetingEl = document.getElementById("user-greeting");
   var logoutBtn = document.getElementById("logout-btn");
+  var searchInput = document.getElementById("enquiry-search");
+  var searchClear = document.getElementById("search-clear");
+  var searchSummary = document.getElementById("admin-search-summary");
+  var searchTimer = null;
 
-  var state = { filter: "all", items: [], total: 0 };
+  var state = { filter: "all", items: [], total: 0, query: "" };
+  var currentUser = null;
 
   function showError(message) {
     if (!errorBox) return;
@@ -28,10 +34,11 @@
   function setCounts(summary) {
     [
       "total", "new", "contacted", "closed",
-      "customers", "employees", "total_users",
-      "active_customers", "active_employees", "registered_today",
-      "customers_registered_today", "employees_registered_today",
-      "active_today", "customers_with_enquiries", "enquiries_today",
+      "customers", "employees", "admins", "total_users",
+      "active_customers", "active_employees", "active_admins",
+      "registered_today", "customers_registered_today",
+      "employees_registered_today", "active_today",
+      "customers_with_enquiries", "enquiries_today",
       "chat_messages", "chat_handoffs"
     ].forEach(function (key) {
       var el = document.querySelector('[data-count-for="' + key + '"]');
@@ -52,8 +59,19 @@
     return "badge badge--" + (["new", "contacted", "closed"].indexOf(status) >= 0 ? status : "new");
   }
 
+  function labelFor(status) {
+    return status === "new" ? "New" : status === "contacted" ? "In progress" : "Closed";
+  }
+
   function renderRow(item) {
     var tr = document.createElement("tr");
+
+    var codeCell = document.createElement("td");
+    var code = document.createElement("span");
+    code.className = "enquiry-code";
+    code.textContent = item.code || "-";
+    code.title = "Enquiry reference code";
+    codeCell.appendChild(code);
 
     var who = document.createElement("td");
     var name = document.createElement("div");
@@ -83,7 +101,7 @@
     messageCell.className = "cell-message";
     var details = document.createElement("details");
     var summary = document.createElement("summary");
-    var shortText = item.message.length > 90 ? item.message.slice(0, 90).trim() + "…" : item.message;
+    var shortText = item.message.length > 90 ? item.message.slice(0, 90).trim() + "\u2026" : item.message;
     summary.textContent = shortText;
     var full = document.createElement("p");
     full.textContent = item.message;
@@ -121,12 +139,24 @@
     date.className = "cell-date";
     date.textContent = formatDate(item.created_at);
 
+    var actions = document.createElement("td");
+    var deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "btn btn--ghost";
+    deleteBtn.textContent = "Delete";
+    deleteBtn.addEventListener("click", function () {
+      deleteEnquiry(item);
+    });
+    actions.appendChild(deleteBtn);
+
+    tr.appendChild(codeCell);
     tr.appendChild(who);
     tr.appendChild(email);
     tr.appendChild(service);
     tr.appendChild(messageCell);
     tr.appendChild(statusCell);
     tr.appendChild(date);
+    tr.appendChild(actions);
     return tr;
   }
 
@@ -138,6 +168,21 @@
     });
     if (empty) empty.style.display = state.items.length ? "none" : "block";
     if (exportBtn) exportBtn.disabled = state.items.length === 0;
+    updateSearchSummary();
+  }
+
+  function updateSearchSummary() {
+    if (!searchSummary) return;
+    if (!state.query) {
+      searchSummary.hidden = true;
+      searchSummary.textContent = "";
+      return;
+    }
+    var shown = state.items.length;
+    searchSummary.hidden = false;
+    searchSummary.textContent = shown === 0
+      ? 'No enquiries match "' + state.query + '". Try a different code, client, email or word.'
+      : "Showing " + shown + " of " + state.total + ' matching enquiries for "' + state.query + '".';
   }
 
   function textCell(value, className) {
@@ -167,6 +212,9 @@
     var name = document.createElement("div");
     name.className = "cell-name";
     name.textContent = item.username || item.email || item.phone || nameFallback || "User";
+    if (currentUser && currentUser.id === item.id) {
+      name.textContent += " (you)";
+    }
     td.appendChild(name);
     if (item.role) {
       var role = document.createElement("div");
@@ -175,6 +223,63 @@
       role.textContent = item.role;
       td.appendChild(role);
     }
+    return td;
+  }
+
+  function controlsFor(item) {
+    var td = document.createElement("td");
+    var wrap = document.createElement("div");
+    wrap.style.cssText = "display:flex;flex-wrap:wrap;gap:0.35rem;align-items:center;";
+    var isSelf = currentUser && currentUser.id === item.id;
+
+    var roleSelect = document.createElement("select");
+    roleSelect.className = "status-select";
+    roleSelect.setAttribute(
+      "aria-label",
+      "Role for " + (item.username || item.email || "account")
+    );
+    [
+      ["customer", "Customer"],
+      ["employee", "Employee"],
+      ["admin", "Administrator"]
+    ].forEach(function (pair) {
+      var option = document.createElement("option");
+      option.value = pair[0];
+      option.textContent = pair[1];
+      if (pair[0] === item.role) option.selected = true;
+      roleSelect.appendChild(option);
+    });
+    roleSelect.disabled = isSelf;
+    roleSelect.addEventListener("change", function () {
+      updateUser(item, { role: roleSelect.value }, roleSelect);
+    });
+    wrap.appendChild(roleSelect);
+
+    var activeBtn = document.createElement("button");
+    activeBtn.type = "button";
+    activeBtn.className = "btn btn--ghost";
+    activeBtn.textContent = item.is_active ? "Deactivate" : "Activate";
+    activeBtn.disabled = isSelf;
+    activeBtn.addEventListener("click", function () {
+      updateUser(
+        item,
+        { is_active: !item.is_active },
+        activeBtn
+      );
+    });
+    wrap.appendChild(activeBtn);
+
+    var deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "btn btn--ghost";
+    deleteBtn.textContent = "Delete";
+    deleteBtn.disabled = isSelf;
+    deleteBtn.addEventListener("click", function () {
+      deleteUser(item);
+    });
+    wrap.appendChild(deleteBtn);
+
+    td.appendChild(wrap);
     return td;
   }
 
@@ -195,6 +300,7 @@
       tr.appendChild(textCell(Number(item.enquiries_count || 0)));
       tr.appendChild(textCell(when(item.last_enquiry_at, "None"), "cell-date"));
       tr.appendChild(textCell(when(item.last_activity_at, "No activity"), "cell-date"));
+      tr.appendChild(controlsFor(item));
       target.appendChild(tr);
     });
   }
@@ -214,6 +320,27 @@
       tr.appendChild(textCell(when(item.created_at, "Unknown"), "cell-date"));
       tr.appendChild(textCell(when(item.last_login, "Never"), "cell-date"));
       tr.appendChild(textCell(when(item.last_activity_at, "No activity"), "cell-date"));
+      tr.appendChild(controlsFor(item));
+      target.appendChild(tr);
+    });
+  }
+
+  function renderAdmins(items) {
+    var target = document.getElementById("admin-admin-rows");
+    var emptyState = document.getElementById("admin-admin-empty");
+    if (!target) return;
+    target.innerHTML = "";
+    items = items || [];
+    if (emptyState) emptyState.style.display = items.length ? "none" : "block";
+    items.forEach(function (item) {
+      var tr = document.createElement("tr");
+      tr.appendChild(accountCell(item, "Administrator"));
+      tr.appendChild(emailCell(item.email));
+      tr.appendChild(textCell(item.is_active ? "Active" : "Inactive"));
+      tr.appendChild(textCell(when(item.created_at, "Unknown"), "cell-date"));
+      tr.appendChild(textCell(when(item.last_login, "Never"), "cell-date"));
+      tr.appendChild(textCell(when(item.last_activity_at, "No activity"), "cell-date"));
+      tr.appendChild(controlsFor(item));
       target.appendChild(tr);
     });
   }
@@ -227,9 +354,19 @@
       consultation_submitted: "Consultation / enquiry submitted",
       status_updated: "Enquiry status changed",
       chat_message: "Live bot chat inquiry",
-      chat_handoff: "Human agent requested"
+      chat_handoff: "Human agent requested",
+      user_updated: "Account updated",
+      user_deleted: "Account deleted",
+      enquiry_deleted: "Enquiry deleted"
     };
     return labels[value] || (value || "Activity").replace(/_/g, " ");
+  }
+
+  function portalLabel(value) {
+    if (value === "employee") return "Employee";
+    if (value === "admin") return "Administrator";
+    if (value === "customer") return "Customer";
+    return value || "Customer";
   }
 
   function renderActivity(items) {
@@ -249,7 +386,7 @@
     items.forEach(function (item) {
       var tr = document.createElement("tr");
       tr.appendChild(textCell(when(item.created_at, ""), "cell-date"));
-      tr.appendChild(textCell(item.portal === "employee" ? "Employee" : item.portal === "customer" ? "Customer" : item.portal || "Customer"));
+      tr.appendChild(textCell(portalLabel(item.portal)));
       tr.appendChild(textCell(item.actor || "Anonymous"));
       tr.appendChild(textCell(eventLabel(item.event_type)));
       tr.appendChild(textCell(item.summary));
@@ -257,13 +394,22 @@
     });
   }
 
+  function redirectToLogin() {
+    window.location.href = "/admin/login?next=/admin";
+  }
+
   async function loadOverview() {
     try {
       var response = await fetch("/api/admin/overview", { headers: { Accept: "application/json" } });
+      if (response.status === 401 || response.status === 403) {
+        redirectToLogin();
+        return;
+      }
       if (!response.ok) throw new Error("HTTP " + response.status);
       var data = await response.json();
       renderCustomers(data.customers || []);
       renderEmployees(data.employees || []);
+      renderAdmins(data.admins || []);
       renderActivity(data.recent_activity || []);
       setCounts(data.stats || {});
       var lastUpdated = document.getElementById("admin-last-updated");
@@ -294,13 +440,92 @@
     }
   }
 
+  async function updateUser(item, changes, control) {
+    var label = item.username || item.email || "this account";
+    var detail = changes.role
+      ? "Change " + label + " to " + changes.role + "?"
+      : changes.is_active
+        ? "Activate " + label + "?"
+        : "Deactivate " + label + "? They will be signed out immediately.";
+    if (!window.confirm(detail)) {
+      if (control && control.tagName === "SELECT") control.value = item.role;
+      return;
+    }
+    control.disabled = true;
+    clearError();
+    try {
+      var response = await fetch("/api/admin/users/" + item.id, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(changes)
+      });
+      var data = {};
+      try { data = await response.json(); } catch (_) {}
+      if (!response.ok) {
+        throw new Error(
+          NS && NS.errorText ? NS.errorText(data, "Could not update the account.") : "Could not update the account."
+        );
+      }
+      await load();
+    } catch (error) {
+      showError(error.message || "Could not update the account.");
+      control.disabled = false;
+    }
+  }
+
+  async function deleteUser(item) {
+    var label = item.username || item.email || "this account";
+    if (!window.confirm("Delete " + label + " permanently? Their enquiries are kept, but the account is removed.")) {
+      return;
+    }
+    clearError();
+    try {
+      var response = await fetch("/api/admin/users/" + item.id, { method: "DELETE" });
+      var data = {};
+      try { data = await response.json(); } catch (_) {}
+      if (!response.ok) {
+        throw new Error(
+          NS && NS.errorText ? NS.errorText(data, "Could not delete the account.") : "Could not delete the account."
+        );
+      }
+      await load();
+    } catch (error) {
+      showError(error.message || "Could not delete the account.");
+    }
+  }
+
+  async function deleteEnquiry(item) {
+    if (!window.confirm("Delete enquiry #" + item.id + " from " + item.name + " permanently?")) {
+      return;
+    }
+    clearError();
+    try {
+      var response = await fetch("/api/enquiries/" + item.id, { method: "DELETE" });
+      var data = {};
+      try { data = await response.json(); } catch (_) {}
+      if (!response.ok) {
+        throw new Error(
+          NS && NS.errorText ? NS.errorText(data, "Could not delete the enquiry.") : "Could not delete the enquiry."
+        );
+      }
+      await load();
+    } catch (error) {
+      showError(error.message || "Could not delete the enquiry.");
+    }
+  }
+
   async function load() {
     clearError();
     if (refreshBtn) refreshBtn.disabled = true;
     try {
       var url = "/api/enquiries?limit=200";
       if (state.filter !== "all") url += "&status=" + encodeURIComponent(state.filter);
+      if (state.query) url += "&q=" + encodeURIComponent(state.query);
       var response = await fetch(url);
+      if (response.status === 401 || response.status === 403) {
+        redirectToLogin();
+        return;
+      }
       if (!response.ok) throw new Error("HTTP " + response.status);
       var data = await response.json();
       state.items = data.items || [];
@@ -312,6 +537,39 @@
     } finally {
       if (refreshBtn) refreshBtn.disabled = false;
     }
+  }
+
+  function syncClearButton() {
+    if (searchClear) searchClear.hidden = !state.query;
+  }
+
+  if (searchInput) {
+    searchInput.addEventListener("input", function () {
+      state.query = searchInput.value.trim();
+      syncClearButton();
+      if (searchTimer) window.clearTimeout(searchTimer);
+      searchTimer = window.setTimeout(load, 300);
+    });
+    searchInput.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") {
+        searchInput.value = "";
+        state.query = "";
+        syncClearButton();
+        load();
+      }
+    });
+  }
+
+  if (searchClear) {
+    searchClear.addEventListener("click", function () {
+      if (searchInput) {
+        searchInput.value = "";
+        searchInput.focus();
+      }
+      state.query = "";
+      syncClearButton();
+      load();
+    });
   }
 
   filterButtons.forEach(function (button) {
@@ -328,14 +586,14 @@
 
   if (exportBtn) {
     exportBtn.addEventListener("click", function () {
-      var header = ["ID", "Name", "Email", "Organisation", "Service", "Message", "Status", "Received"];
+      var header = ["Code", "ID", "Name", "Email", "Organisation", "Service", "Message", "Status", "Received"];
       var quote = function (value) {
         return '"' + String(value == null ? "" : value).replace(/"/g, '""') + '"';
       };
       var lines = [header.map(quote).join(",")].concat(
         state.items.map(function (item) {
           return [
-            item.id, item.name, item.email, item.organisation || "",
+            item.code || "", item.id, item.name, item.email, item.organisation || "",
             item.service || "", item.message, item.status, item.created_at
           ].map(quote).join(",");
         })
@@ -358,19 +616,22 @@
         headers: { Accept: "application/json" }
       });
       if (!response.ok) {
-        window.location.href = "/employee/login?next=/admin";
+        redirectToLogin();
         return false;
       }
       var data = await response.json();
-      if (data.user && data.user.role === "customer") {
-        window.location.href = "/dashboard/customer";
+      if (!data.user || data.user.role !== "admin") {
+        if (data.user && data.user.role === "employee") {
+          window.location.href = "/dashboard/employee";
+        } else if (data.user && data.user.role === "customer") {
+          window.location.href = "/dashboard/customer";
+        } else {
+          redirectToLogin();
+        }
         return false;
       }
-      if (!data.user || data.user.role !== "employee") {
-        window.location.href = "/employee/login?next=/admin";
-        return false;
-      }
-      if (greetingEl && data.user) {
+      currentUser = data.user;
+      if (greetingEl) {
         var displayName =
           data.user.username || data.user.email || data.user.phone || "there";
         greetingEl.textContent = "Hi, " + displayName;
@@ -378,7 +639,7 @@
       }
       return true;
     } catch (_) {
-      window.location.href = "/employee/login?next=/admin";
+      redirectToLogin();
       return false;
     }
   }
@@ -393,7 +654,7 @@
       } catch (_) {
         /* ignore network errors while signing out */
       }
-      window.location.href = "/employee/login";
+      window.location.href = "/admin/login";
     });
   }
 

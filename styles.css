@@ -2776,3 +2776,59 @@ button {
   .ns-chat-panel { scroll-behavior: auto; }
 }
 
+/* Enquiry search and reference codes */
+.enquiry-search {
+  display: flex;
+  flex: 1 1 260px;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.enquiry-search input[type="search"] {
+  flex: 1 1 220px;
+  min-width: 180px;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.88rem;
+}
+.enquiry-search input[type="search"]:focus {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 1px;
+}
+.enquiry-search__clear {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+  color: var(--muted);
+  padding: 0.5rem 0.7rem;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.enquiry-search__clear:hover {
+  border-color: var(--gold-deep);
+  color: var(--gold-deep);
+}
+.enquiry-code {
+  display: inline-block;
+  padding: 0.18rem 0.45rem;
+  border-radius: 6px;
+  background: rgba(184, 134, 47, 0.12);
+  color: var(--gold-deep);
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.enquiry-search-hint {
+  margin: 0 0 0.85rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+

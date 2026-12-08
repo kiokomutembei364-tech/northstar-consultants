@@ -97,6 +97,13 @@
     items.forEach(function (item) {
       var tr = document.createElement("tr");
 
+      var codeCell = document.createElement("td");
+      var code = document.createElement("span");
+      code.className = "enquiry-code";
+      code.textContent = item.code || "-";
+      code.title = "Enquiry reference code";
+      codeCell.appendChild(code);
+
       var from = document.createElement("td");
       from.className = "cell-name";
       from.textContent = item.name;
@@ -134,6 +141,7 @@
         hour: "2-digit", minute: "2-digit",
       });
 
+      tr.appendChild(codeCell);
       tr.appendChild(from);
       tr.appendChild(email);
       tr.appendChild(service);
