@@ -156,10 +156,12 @@ if not ADMIN_PASSWORD:
     )
     if IS_PRODUCTION:
         print(
-            f"[northstar] No ADMIN_PASSWORD set. Generated: {ADMIN_PASSWORD}"
+            "[northstar] No ADMIN_PASSWORD set. A temporary value was "
+            "generated but not printed; set ADMIN_PASSWORD for recoverable "
+            "administrator access."
         )
     else:
-        print("[northstar] Development admin login: admin / northstar-dev")
+        print("[northstar] Development admin ready; ADMIN_PASSWORD was not set.")
 
 EMPLOYEE_INVITE_CODE = os.environ.get("EMPLOYEE_INVITE_CODE", "").strip()
 serializer = URLSafeTimedSerializer(SESSION_SECRET, salt="northstar-session")
