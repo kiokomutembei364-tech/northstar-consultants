@@ -30,6 +30,7 @@ Render service: `srv-dc9k2rfavr4c73d2ijug`
 | `bf732f4` | Wrap the signed-in portal header actions on narrow screens so the account buttons are not clipped |
 | `54fdd37` | Replace invented homepage statistics with honest claims drawn from NorthStar's actual services, approach, location and independence |
 | `c928e4e` | Conservative polish: shared styles, simpler customer portal, repeated markup cleaned without changing verified claims |
+| `00734cd` | Correct contact-form sharing note to match privacy policy; no marketing lists; see policy for necessary sharing |
 
 ### Account creation, names, and passwords
 
