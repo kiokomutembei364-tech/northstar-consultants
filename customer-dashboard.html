@@ -12,7 +12,6 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23b8862f' d='M12 1.5l2.4 8.1 8.1 2.4-8.1 2.4-2.4 8.1-2.4-8.1-8.1-2.4 8.1-2.4z'/%3E%3C/svg%3E">
 <script defer src="/boot.js"></script>
 <script defer src="/auth.js"></script>
-<script defer src="/portal3d.js"></script>
 <script defer src="/customer-dashboard.js"></script>
 </head>
 <body class="admin-body">
@@ -30,8 +29,8 @@
         <span class="brand__tag">Procurement Consultants</span>
       </span>
     </a>
-    <div class="portal-actions" style="display: flex; align-items: center; gap: 1rem;">
-      <span id="user-greeting" style="font-size: 0.875rem; color: var(--muted);"></span>
+    <div class="portal-actions">
+      <span id="user-greeting" class="user-greeting"></span>
       <a class="btn btn--ghost" href="/account/password">Change password</a>
       <a class="btn btn--ghost" href="/">Back to site</a>
       <button class="btn btn--ghost" id="logout-btn">Sign out</button>
@@ -52,43 +51,6 @@
           <button class="btn btn--ghost" id="refresh-btn">Refresh</button>
         </div>
       </div>
-
-      <section class="portal3d" aria-labelledby="portal3d-title" aria-describedby="portal3d-summary">
-        <div class="portal3d__stage" data-tilt>
-          <canvas id="portal3d-canvas" aria-hidden="true"></canvas>
-          <div class="portal3d__veil" aria-hidden="true"></div>
-
-          <div class="portal3d__hud portal3d__hud--tl">
-            <span class="portal3d__eyebrow"><span class="portal3d__pulse" aria-hidden="true"></span>Live client view</span>
-            <h2 class="portal3d__title" id="portal3d-title">Your engagement orbit</h2>
-            <p class="portal3d__sub">A three-dimensional view of every enquiry you hold with NorthStar.</p>
-          </div>
-
-          <div class="portal3d__hud portal3d__hud--tr portal3d__chips" aria-hidden="true">
-            <span class="portal3d__chip"><span class="portal3d__dot portal3d__dot--new"></span><span data-3d-new>0</span> new</span>
-            <span class="portal3d__chip"><span class="portal3d__dot portal3d__dot--progress"></span><span data-3d-contact>0</span> in progress</span>
-            <span class="portal3d__chip"><span class="portal3d__dot portal3d__dot--closed"></span><span data-3d-closed>0</span> closed</span>
-          </div>
-
-          <p class="portal3d__hint" aria-hidden="true">Drag to rotate</p>
-          <p class="visually-hidden" id="portal3d-summary" data-3d-summary>Your engagement orbit will appear here once you send your first enquiry.</p>
-        </div>
-
-        <aside class="portal3d__aside">
-          <h3 class="portal3d__aside-title">How to read your orbit</h3>
-          <p class="portal3d__aside-copy">Each point is one enquiry, coloured by its current stage. Rotate the sphere, or hover a point for detail.</p>
-          <ul class="portal3d__keys">
-            <li><span class="portal3d__key-dot portal3d__key-dot--new" aria-hidden="true"></span><span><strong>New</strong> - received and queued for review.</span></li>
-            <li><span class="portal3d__key-dot portal3d__key-dot--progress" aria-hidden="true"></span><span><strong>In progress</strong> - a consultant is working on it.</span></li>
-            <li><span class="portal3d__key-dot portal3d__key-dot--closed" aria-hidden="true"></span><span><strong>Closed</strong> - the engagement is complete.</span></li>
-          </ul>
-          <div class="portal3d__note">
-            <span class="portal3d__note-label">Service standard</span>
-            <p>New enquiries are reviewed by a consultant within two working days.</p>
-          </div>
-          <a class="portal3d__link" href="/services">Explore our service lines <span aria-hidden="true">&rarr;</span></a>
-        </aside>
-      </section>
 
       <div class="admin-stats">
         <div class="stat-pill" data-tilt data-tilt-soft>

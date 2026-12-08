@@ -2788,11 +2788,39 @@ button {
   .ns-chat-panel { scroll-behavior: auto; }
 }
 
-/* Enquiry search and reference codes */
+/* Shared portal and navigation styling */
+.nav-auth-guest {
+  display: none;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.nav-auth-user {
+  display: none;
+  align-items: center;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.nav-user-name {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.user-greeting {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
 .portal-actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+
+/* Enquiry search and reference codes */
 .enquiry-search {
   display: flex;
   flex: 1 1 260px;
