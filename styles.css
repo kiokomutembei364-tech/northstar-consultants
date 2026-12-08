@@ -823,6 +823,12 @@ button {
   line-height: 1;
 }
 
+.hero-stats__value--text {
+  font-size: clamp(1.05rem, 1.5vw, 1.35rem);
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+
 .hero-stats__label {
   margin-top: 0.55rem;
   font-size: 0.78rem;
@@ -1432,6 +1438,12 @@ button {
   color: var(--ink);
   letter-spacing: -0.03em;
   line-height: 1;
+}
+
+.stat-card__value--text {
+  font-size: clamp(1.3rem, 2.2vw, 1.75rem);
+  letter-spacing: -0.01em;
+  line-height: 1.15;
 }
 
 .stat-card__label {
