@@ -102,6 +102,43 @@
         </form>
       </section>
 
+      <section style="margin-top: 2rem;" aria-labelledby="create-account-title">
+        <div class="admin-top" style="margin-bottom: 1rem; padding-bottom: 1rem;">
+          <div class="admin-top__title">
+            <h2 id="create-account-title">Create an account</h2>
+            <p>Create an employee or administrator account directly. The new person signs in with their own password plus the invitation code for their portal. They can change the password at <code>/account/password</code> after signing in.</p>
+          </div>
+        </div>
+        <form id="create-account-form" class="form-card" novalidate>
+          <div class="form-grid">
+            <div class="field field--full">
+              <label for="create-account-role">Account type <span>*</span></label>
+              <select id="create-account-role" name="role" required>
+                <option value="employee">Employee</option>
+                <option value="admin">Administrator</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="create-account-username">Username <span>*</span></label>
+              <input id="create-account-username" name="username" type="text" autocomplete="off" minlength="3" maxlength="30" placeholder="e.g. jane.doe" required>
+            </div>
+            <div class="field">
+              <label for="create-account-email">Email <span>*</span></label>
+              <input id="create-account-email" name="email" type="email" autocomplete="off" maxlength="254" placeholder="name@northstar.co.ke" required>
+            </div>
+            <div class="field field--full">
+              <label for="create-account-password">Temporary password <span>*</span></label>
+              <input id="create-account-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="At least 8 characters" required>
+            </div>
+          </div>
+          <div class="mt-3">
+            <button class="btn" id="create-account-btn" type="submit">Create account</button>
+          </div>
+          <p class="form-note mt-3">Share the password with the new account holder privately. Employees sign in at <code>/employee/login</code>; administrators sign in at <code>/admin/login</code>.</p>
+          <p class="form-status" id="create-account-status" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+
       <section style="margin-top: 2rem;" aria-labelledby="customer-portal-title">
         <div class="admin-top" style="margin-bottom: 1rem; padding-bottom: 1rem;"><div class="admin-top__title"><h2 id="customer-portal-title">Customer portal</h2><p>Registration, sign-in, consultation and enquiry activity for clients.</p></div></div>
         <div class="table-wrap"><table class="admin-table"><thead><tr><th>Customer</th><th>Email</th><th>Status</th><th>Registered</th><th>Last sign-in</th><th>Enquiries</th><th>Last enquiry</th><th>Last activity</th><th>Controls</th></tr></thead><tbody id="admin-customer-rows"></tbody></table></div>
@@ -115,7 +152,7 @@
       </section>
 
       <section style="margin-top: 2rem;" aria-labelledby="admin-portal-title">
-        <div class="admin-top" style="margin-bottom: 1rem; padding-bottom: 1rem;"><div class="admin-top__title"><h2 id="admin-portal-title">Administrators</h2><p>Full-power accounts. Promote, deactivate or remove administrators here.</p></div></div>
+        <div class="admin-top" style="margin-bottom: 1rem; padding-bottom: 1rem;"><div class="admin-top__title"><h2 id="admin-portal-title">Administrators</h2><p>Full-power accounts. Promote, deactivate or remove administrators here. New employee and administrator accounts are created in the Create an account section above.</p></div></div>
         <div class="table-wrap"><table class="admin-table"><thead><tr><th>Administrator</th><th>Email</th><th>Status</th><th>Registered</th><th>Last sign-in</th><th>Last activity</th><th>Controls</th></tr></thead><tbody id="admin-admin-rows"></tbody></table></div>
         <div class="admin-empty" id="admin-admin-empty" style="display: none;"><p>No administrator accounts found.</p></div>
       </section>

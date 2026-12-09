@@ -713,6 +713,98 @@
     });
   }
 
+  var createAccountForm = document.getElementById("create-account-form");
+  var createAccountRole = document.getElementById("create-account-role");
+  var createAccountUsername = document.getElementById("create-account-username");
+  var createAccountEmail = document.getElementById("create-account-email");
+  var createAccountPassword = document.getElementById("create-account-password");
+  var createAccountBtn = document.getElementById("create-account-btn");
+  var createAccountStatus = document.getElementById("create-account-status");
+
+  function setCreateAccountStatus(message, state) {
+    if (!createAccountStatus) return;
+    createAccountStatus.textContent = message;
+    createAccountStatus.classList.remove("is-visible", "form-status--ok", "form-status--error");
+    if (message) {
+      createAccountStatus.classList.add("is-visible");
+      if (state === "ok") createAccountStatus.classList.add("form-status--ok");
+      if (state === "error") createAccountStatus.classList.add("form-status--error");
+    }
+  }
+
+  if (createAccountForm) {
+    createAccountForm.addEventListener("submit", async function (event) {
+      event.preventDefault();
+      setCreateAccountStatus("", "");
+      clearError();
+
+      var role = createAccountRole ? createAccountRole.value : "employee";
+      var username = createAccountUsername ? createAccountUsername.value.trim() : "";
+      var email = createAccountEmail ? createAccountEmail.value.trim() : "";
+      var password = createAccountPassword ? createAccountPassword.value : "";
+
+      if (!username || !email || !password) {
+        setCreateAccountStatus("Enter a username, email address and password.", "error");
+        return;
+      }
+      if (password.length < 8) {
+        setCreateAccountStatus("The password must be at least 8 characters.", "error");
+        return;
+      }
+
+      var originalLabel = createAccountBtn ? createAccountBtn.textContent : "Create account";
+      if (createAccountBtn) {
+        createAccountBtn.disabled = true;
+        createAccountBtn.textContent = "Creating...";
+      }
+      try {
+        var response = await fetch("/api/admin/users", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Accept": "application/json"
+          },
+          body: JSON.stringify({
+            username: username,
+            email: email,
+            password: password,
+            role: role
+          })
+        });
+        var data = {};
+        try { data = await response.json(); } catch (_) {}
+        if (!response.ok) {
+          var message = NS && NS.errorText
+            ? NS.errorText(data, "Could not create the account.")
+            : "Could not create the account.";
+          if (data && data.field === "username") message = "That username is already taken. Choose another one.";
+          if (data && data.field === "email") message = "That email address is already registered.";
+          throw new Error(message);
+        }
+        if (createAccountUsername) createAccountUsername.value = "";
+        if (createAccountEmail) createAccountEmail.value = "";
+        if (createAccountPassword) createAccountPassword.value = "";
+        setCreateAccountStatus(
+          role === "admin"
+            ? "Administrator account created. They can now sign in at /admin/login with the administrator invitation code."
+            : "Employee account created. They can now sign in at /employee/login with the employee invitation code.",
+          "ok"
+        );
+        await load();
+      } catch (error) {
+        setCreateAccountStatus(
+          error.message || "Could not create the account.",
+          "error"
+        );
+      } finally {
+        if (createAccountBtn) {
+          createAccountBtn.disabled = false;
+          createAccountBtn.textContent = originalLabel;
+        }
+      }
+    });
+  }
+
   if (logoutBtn) {
     logoutBtn.addEventListener("click", async function () {
       try {

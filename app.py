@@ -977,6 +977,25 @@ class AdminUserUpdate(BaseModel):
     is_active: bool | None = None
 
 
+class AdminCreateIn(BaseModel):
+    """A new employee or administrator created by a signed-in administrator."""
+
+    username: str = Field(min_length=1, max_length=30)
+    email: EmailStr = Field(max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+    role: Literal["employee", "admin"] = "admin"
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def clean_username(cls, value):
+        return normalise_username(str(value).strip())
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def clean_email(cls, value):
+        return str(value).strip().lower()
+
+
 class EnquiryIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     email: EmailStr
@@ -3061,6 +3080,104 @@ def _other_active_admins(
             (exclude_id,),
         ).fetchone()
     return int(row[0]) if row else 0
+
+
+@app.post("/api/admin/users", status_code=status.HTTP_201_CREATED)
+def admin_create_user(
+    payload: AdminCreateIn,
+    request: Request,
+    user: dict = Depends(require_role(("admin",))),
+) -> dict[str, object]:
+    """Create an employee or administrator account (admin only).
+
+    Employees sign in through /employee/login with the employee invitation
+    code. Administrators sign in through /admin/login with the administrator
+    invitation code. The creating administrator keeps their own session, so
+    they are not signed out by this request.
+    """
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+
+    role = payload.role
+    role_label = "administrator" if role == "admin" else "employee"
+
+    with connect() as conn:
+        existing_username = conn.execute(
+            "SELECT id FROM users WHERE username = ? COLLATE NOCASE",
+            (payload.username,),
+        ).fetchone()
+        if existing_username:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "ok": False,
+                    "detail": "That username is already taken.",
+                    "field": "username",
+                },
+            )
+
+        existing_email = conn.execute(
+            "SELECT id FROM users WHERE email = ? COLLATE NOCASE",
+            (str(payload.email),),
+        ).fetchone()
+        if existing_email:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "ok": False,
+                    "detail": "That email address is already registered.",
+                    "field": "email",
+                },
+            )
+
+        created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        try:
+            cursor = conn.execute(
+                """
+                INSERT INTO users
+                    (username, email, password_hash, role, is_active, created_at)
+                VALUES (?, ?, ?, ?, 1, ?)
+                """,
+                (
+                    payload.username,
+                    str(payload.email),
+                    hash_password(payload.password),
+                    role,
+                    created_at,
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="That account could not be created.",
+            ) from exc
+
+        user_id = cursor.lastrowid
+        record_activity(
+            conn,
+            event_type="registration",
+            summary=(
+                f"Administrator {user.get('username') or user.get('email')} "
+                f"created {role_label} account {payload.username}"
+            ),
+            portal="admin",
+            user_id=user["id"],
+            actor=user.get("username") or user.get("email") or "admin",
+            role="admin",
+            entity_type="user",
+            entity_id=user_id,
+        )
+
+    return {
+        "ok": True,
+        "user": {
+            "id": user_id,
+            "username": payload.username,
+            "email": str(payload.email),
+            "role": role,
+            "is_active": True,
+        },
+    }
 
 
 @app.get("/api/admin/users")
