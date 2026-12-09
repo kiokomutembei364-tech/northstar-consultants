@@ -996,6 +996,38 @@ class AdminCreateIn(BaseModel):
         return str(value).strip().lower()
 
 
+class AdminRegisterIn(BaseModel):
+    """Self-registration for administrators, gated by the invitation code."""
+
+    username: str = Field(min_length=1, max_length=30)
+    email: EmailStr = Field(max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+    invitation_code: str = Field(min_length=1, max_length=64)
+    terms: bool
+
+    @field_validator("terms")
+    @classmethod
+    def must_accept_terms(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError("You must accept the terms to register.")
+        return value
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def clean_username(cls, value):
+        return normalise_username(str(value).strip())
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def clean_email(cls, value):
+        return str(value).strip().lower()
+
+    @field_validator("invitation_code", mode="before")
+    @classmethod
+    def clean_code(cls, value):
+        return str(value).strip()
+
+
 class EnquiryIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     email: EmailStr
@@ -2087,6 +2119,127 @@ def register_customer(payload: RegisterIn, request: Request):
 )
 def register_employee(payload: RegisterIn, request: Request):
     return _register_account(payload, request, "employee")
+
+
+@app.post(
+    "/api/auth/admin/register", status_code=status.HTTP_201_CREATED
+)
+def register_admin(payload: AdminRegisterIn, request: Request):
+    """Create an administrator account before sign-in.
+
+    The administrator invitation code is the gate. No session is created: the
+    new administrator signs in at /admin/login with that code and the password
+    chosen here.
+    """
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+    client_ip = get_client_ip(request)
+    if not auth_limiter.allow(client_ip):
+        raise HTTPException(status_code=429, detail="Too many requests.")
+
+    with connect() as conn:
+        required_invitation = _get_invitation_code(conn, "admin")
+        if not required_invitation:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Administrator registration is closed. Contact NorthStar "
+                    "management for access."
+                ),
+            )
+        if not _compare_secret(
+            payload.invitation_code, required_invitation
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Invalid administrator invitation code.",
+            )
+
+        existing_username = conn.execute(
+            "SELECT id FROM users WHERE username = ? COLLATE NOCASE",
+            (payload.username,),
+        ).fetchone()
+        if existing_username:
+            alternatives = username_suggestions(conn, payload.username)
+            detail = "That username is already taken."
+            if alternatives:
+                detail += " Try one of the suggestions below."
+            else:
+                detail += " Choose another one."
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "ok": False,
+                    "detail": detail,
+                    "field": "username",
+                    "suggestions": alternatives,
+                },
+            )
+
+        existing_email = conn.execute(
+            "SELECT id FROM users WHERE email = ? COLLATE NOCASE",
+            (str(payload.email),),
+        ).fetchone()
+        if existing_email:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "ok": False,
+                    "detail": (
+                        "That email address is already registered. Sign in "
+                        "instead, or use a different email address."
+                    ),
+                    "field": "email",
+                },
+            )
+
+        created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        try:
+            cursor = conn.execute(
+                """
+                INSERT INTO users
+                    (username, email, password_hash, role, is_active, created_at)
+                VALUES (?, ?, ?, 'admin', 1, ?)
+                """,
+                (
+                    payload.username,
+                    str(payload.email),
+                    hash_password(payload.password),
+                    created_at,
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="That account could not be created.",
+            ) from exc
+
+        user_id = cursor.lastrowid
+        record_activity(
+            conn,
+            event_type="registration",
+            summary=f"{payload.username} created an administrator account",
+            portal="admin",
+            user_id=user_id,
+            actor=payload.username,
+            role="admin",
+            entity_type="user",
+            entity_id=user_id,
+        )
+
+    return JSONResponse(
+        status_code=status.HTTP_201_CREATED,
+        content={
+            "ok": True,
+            "login_required": True,
+            "user": {
+                "id": user_id,
+                "username": payload.username,
+                "email": str(payload.email),
+                "role": "admin",
+            },
+        },
+    )
 
 
 def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONResponse:
@@ -3646,7 +3799,7 @@ app.add_api_route(
 )
 app.add_api_route(
     "/admin/register",
-    lambda: RedirectResponse(url="/admin/login", status_code=302),
+    lambda: auth_page("admin-register.html"),
     methods=["GET"],
 )
 
@@ -3778,6 +3931,11 @@ def legacy_admin_login():
 @app.get("/employee-register.html")
 def legacy_employee_register():
     return RedirectResponse(url="/employee/register", status_code=302)
+
+
+@app.get("/admin-register.html")
+def legacy_admin_register():
+    return RedirectResponse(url="/admin/register", status_code=302)
 
 
 @app.get("/account-password.html")

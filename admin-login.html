@@ -44,8 +44,9 @@
           <h2>Control room access</h2>
           <p>
             This portal is separate from the customer and employee portals and
-            is reserved for NorthStar administrators. Administrator accounts
-            are provisioned by management - there is no public registration.
+            is reserved for NorthStar administrators. New administrator accounts
+            require the administrator invitation code issued by NorthStar
+            management.
           </p>
           <p class="form-note">
             Administrator accounts can monitor both customer and employee
@@ -96,9 +97,10 @@
               <button class="btn btn--block" id="login-btn" type="submit">Sign in to admin portal</button>
             </div>
 
-            <p class="form-note mt-3" style="text-align: center;">
-              Accounts are created by NorthStar management.
+            <p class="form-note mt-3 mb-2" style="text-align: center;">
+              Don&rsquo;t have an administrator account yet?
             </p>
+            <a class="btn btn--ghost btn--block" href="/admin/register" id="login-create-account">Create an administrator account</a>
             </div>
 
             <div id="otp-step" hidden>
