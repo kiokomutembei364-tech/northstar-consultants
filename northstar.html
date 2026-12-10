@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Northstar Business OS</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" sizes="64x64" href="/favicon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="NorthStar Procurement Consultants">
+<meta property="og:title" content="Northstar Business OS">
+<meta property="og:description" content="Verified Northstar services, CRM, proposals, approvals, projects, finance, automation and voice.">
+<meta property="og:url" content="https://northstar.northstar-consultants.workers.dev/northstar">
+<meta property="og:image" content="https://northstar.northstar-consultants.workers.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Northstar Business OS">
+<meta name="twitter:description" content="Verified Northstar services, CRM, proposals, approvals, projects, finance, automation and voice.">
+<meta name="twitter:image" content="https://northstar.northstar-consultants.workers.dev/og.png">
+<link rel="canonical" href="https://northstar.northstar-consultants.workers.dev/northstar">
+<meta name="theme-color" content="#0a1a2b">
+<meta name="description" content="Verified Northstar services, CRM, proposals, approvals, projects, finance, automation and voice.">
+<meta name="robots" content="noindex, nofollow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+<script defer src="/boot.js"></script>
+<script defer src="/main.js"></script>
+<script defer src="/auth.js"></script>
+<script defer src="/voice.js"></script>
+<script defer src="/northstar.js"></script>
+<style>
+  .business-os { max-width: 1280px; margin: 0 auto; padding: 1.5rem; }
+  .os-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin: 1rem 0; }
+  .os-card { border: 1px solid var(--line, #d9d5cb); border-radius: .75rem; padding: 1rem; background: var(--paper, #fff); }
+  .os-card h2, .os-card h3 { margin-top: 0; }
+  .os-section { margin: 2rem 0; }
+  .os-form { display: grid; gap: .75rem; }
+  .os-form label { display: grid; gap: .3rem; font-weight: 600; }
+  .os-form input, .os-form textarea, .os-form select { width: 100%; padding: .55rem; border: 1px solid var(--line, #ccc); border-radius: .4rem; background: #fff; }
+  .os-form textarea { min-height: 5rem; }
+  .os-inline { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  .os-list { list-style: none; padding: 0; margin: 0; display: grid; gap: .55rem; }
+  .os-list li { padding: .55rem; border-bottom: 1px solid var(--line, #eee); }
+  .os-table-wrap { overflow-x: auto; }
+  .os-table { width: 100%; border-collapse: collapse; }
+  .os-table th, .os-table td { text-align: left; vertical-align: top; border-bottom: 1px solid var(--line, #eee); padding: .5rem; }
+  .os-badge { display: inline-block; padding: .12rem .45rem; border-radius: 999px; border: 1px solid currentColor; font-size: .78rem; }
+  .os-muted { color: var(--muted, #666); }
+  .os-error { color: #9b1c1c; }
+  .os-ok { color: #166534; }
+  .os-voice { border: 1px solid var(--line, #d9d5cb); border-radius: .75rem; padding: 1rem; margin: 1rem 0; }
+  .os-voice textarea { width: 100%; min-height: 5rem; margin: .5rem 0; }
+  .os-voice output { display: block; white-space: pre-wrap; margin-top: .5rem; }
+  .os-check { display: flex; gap: .4rem; align-items: center; }
+  @media (max-width: 600px) { .business-os { padding: .75rem; } .os-card { padding: .75rem; } }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="container site-header__inner">
+    <a class="brand" href="/" aria-label="NorthStar home"><span class="brand__name">NorthStar</span></a>
+    <div class="portal-actions"><a class="btn btn--ghost" href="/dashboard/customer">Customer portal</a><a class="btn btn--ghost" href="/admin">Admin</a></div>
+  </div>
+</header>
+
+<main id="main" class="business-os">
+  <h1>Northstar Business OS</h1>
+  <p class="os-muted">Real verified records only. No invented prospects, responses, commitments, payments, revenue or completed actions. Sending proposals, contacting customers, contracts, spending and payments are disabled; consequential actions require verified separate approval.</p>
+  <p id="os-status" role="status" aria-live="polite"></p>
+  <p id="os-error" class="os-error" role="alert"></p>
+
+  <section class="os-voice" id="northstar-voice-panel" aria-labelledby="voice-heading">
+    <h2 id="voice-heading">Voice assistant</h2>
+    <p class="os-muted">Push to talk. Review transcript before sending. Verified read-only answers + Northstar help. No always-listening, raw audio storage, consequential voice approvals, customer calls or phone calls. Text fallback always available.</p>
+    <label for="northstar-voice-transcript">Message</label>
+    <textarea id="northstar-voice-transcript" maxlength="1500"></textarea>
+    <div class="os-inline">
+      <button type="button" class="btn" id="northstar-voice-listen">Push to talk</button>
+      <button type="button" class="btn btn--ghost" id="northstar-voice-send">Send reviewed message</button>
+      <button type="button" class="btn btn--ghost" id="northstar-voice-cancel">Cancel voice input</button>
+      <button type="button" class="btn btn--ghost" id="northstar-voice-stop-speaking">Stop speaking</button>
+      <label class="os-check"><input type="checkbox" id="northstar-voice-speak" checked> Speak replies</label>
+    </div>
+    <p id="northstar-voice-status" class="os-muted" aria-live="polite"></p>
+    <output id="northstar-voice-response"></output>
+  </section>
+
+  <section class="os-section" aria-labelledby="overview-heading">
+    <h2 id="overview-heading">Overview</h2>
+    <div class="os-grid">
+      <article class="os-card"><h3>New leads</h3><p data-count-for="new_leads">-</p></article>
+      <article class="os-card"><h3>Qualified</h3><p data-count-for="qualified_prospects">-</p></article>
+      <article class="os-card"><h3>Contacted</h3><p data-count-for="contacted_companies">-</p></article>
+      <article class="os-card"><h3>Interested</h3><p data-count-for="interested">-</p></article>
+      <article class="os-card"><h3>Proposals</h3><p data-count-for="active_proposals">-</p></article>
+      <article class="os-card"><h3>Pending approvals</h3><p data-count-for="pending_approvals">-</p></article>
+      <article class="os-card"><h3>Contracts won</h3><p data-count-for="contracts_won">-</p></article>
+      <article class="os-card"><h3>Money actually received</h3><p data-count-for="money_actually_received">-</p></article>
+      <article class="os-card"><h3>Outstanding invoices</h3><p data-count-for="outstanding_payments">-</p></article>
+      <article class="os-card"><h3>Projected pipeline <span class="os-muted">(not revenue)</span></h3><p data-count-for="projected_pipeline">-</p></article>
+      <article class="os-card"><h3>Project progress</h3><p data-count-for="project_progress">-</p></article>
+      <article class="os-card"><h3>AI agent activity</h3><p data-count-for="agent_activity">-</p></article>
+    </div>
+  </section>
+
+  <section class="os-section" aria-labelledby="services-heading">
+    <h2 id="services-heading">Services marketplace</h2>
+    <p>Only active + verified services can be recommended. Prices are integer minor units; no invented scope/pricing. Create/update/deactivate + packages are API-backed; verify real delivery capacity before activation.</p>
+    <form class="os-form os-card" id="service-form">
+      <label>Name <input name="name" required maxlength="200"></label>
+      <label>Category <input name="category" maxlength="120"></label>
+      <label>Verified description <textarea name="verified_description" required maxlength="4000"></textarea></label>
+      <label>Scope <textarea name="scope" maxlength="4000"></textarea></label>
+      <label>Deliverables, one per line <textarea name="deliverables"></textarea></label>
+      <label>Exclusions, one per line <textarea name="exclusions"></textarea></label>
+      <label>Pricing model <select name="pricing_model"><option>custom</option><option>fixed</option><option>hourly</option><option>daily</option><option>monthly</option><option>retainer</option><option>package</option></select></label>
+      <label>Price in minor units <input name="price_minor" type="number" min="0" step="1"></label>
+      <label>Currency <input name="currency" value="USD" maxlength="3"></label>
+      <label>Source type <input name="source_type" placeholder="user / contract / approved rate card"></label>
+      <label>Source reference <input name="source_reference" maxlength="500"></label>
+      <label class="os-check"><input name="delivery_capability_verified" type="checkbox"> Verified delivery capability</label>
+      <label class="os-check"><input name="is_active" type="checkbox"> Active / advertise only because verified</label>
+      <label class="os-check"><input name="approval_required" type="checkbox" checked> Approval required</label>
+      <button class="btn" type="submit">Add real service</button>
+    </form>
+    <ul id="service-list" class="os-list"></ul>
+  </section>
+
+  <section class="os-section" aria-labelledby="prospects-heading">
+    <h2 id="prospects-heading">Client discovery + CRM</h2>
+    <p>Add only real sourced prospects. Public contact info ≠ contact permission. Deduplication checks domain/name/country/email/phone/external ID. No scraping, paid enrichment, cold outreach or invented evidence.</p>
+    <form class="os-form os-card" id="prospect-form">
+      <label>Company <input name="company_name" required maxlength="200"></label>
+      <label>Industry <input name="industry" maxlength="120"></label>
+      <label>Country <input name="country" maxlength="100"></label>
+      <label>Website <input name="website" maxlength="500" placeholder="https://..."></label>
+      <label>Public contact details <input name="contact_details" maxlength="500"></label>
+      <label>Public contact channel <input name="public_contact_channel" maxlength="500"></label>
+      <label>Needs / service requirements <textarea name="potential_service_requirements" maxlength="4000"></textarea></label>
+      <label>Lead source <input name="lead_source" required maxlength="120"></label>
+      <label>Source type <input name="source_type" required maxlength="80"></label>
+      <label>Source reference <input name="source_reference" required maxlength="500"></label>
+      <label>Source URL <input name="source_url" maxlength="500"></label>
+      <label>Source excerpt <textarea name="source_excerpt" maxlength="4000"></textarea></label>
+      <label>Evidence, one per line <textarea name="evidence"></textarea></label>
+      <label>Verification <select name="verification_status"><option value="unverified">Unverified</option><option value="observed">Observed</option><option value="verified">Verified</option><option value="inferred">Inferred</option></select></label>
+      <label>Contact permission <select name="contact_permission_status"><option value="not_checked">Not checked</option><option value="approved">Approved</option><option value="consented">Consented</option><option value="public_permitted">Public permitted</option><option value="not_permitted">Not permitted</option></select></label>
+      <button class="btn" type="submit">Add sourced prospect</button>
+    </form>
+    <div class="os-inline"><label>Stage filter <select id="prospect-stage"><option value="">All</option></select></label><label>Search <input id="prospect-search"></label><button type="button" class="btn btn--ghost" id="prospect-refresh">Filter</button></div>
+    <div class="os-table-wrap"><table class="os-table"><thead><tr><th>Company</th><th>Country / industry</th><th>Source</th><th>Score</th><th>Stage</th><th>Service match</th><th>Next action</th></tr></thead><tbody id="prospect-rows"></tbody></table></div>
+    <h3>Sales pipeline</h3><ul id="pipeline-list" class="os-list"></ul>
+  </section>
+
+  <section class="os-section" aria-labelledby="proposals-heading">
+    <h2 id="proposals-heading">Proposals + quotations + documents</h2>
+    <p>Drafts require verified source. Amount requires verified pricing. Nothing is sent. Human legal/commercial review + exact-payload approval required; no contract commitment.</p>
+    <form class="os-form os-card" id="proposal-form">
+      <label>Prospect ID <input name="prospect_id" required></label>
+      <label>Title <input name="title" required maxlength="300"></label>
+      <label>Verified service ID (optional) <input name="service_id"></label>
+      <label>Scope <textarea name="scope" maxlength="4000"></textarea></label>
+      <label>Amount in minor units (leave blank if not verified) <input name="amount_minor" type="number" min="0" step="1"></label>
+      <label>Currency <input name="currency" value="USD" maxlength="3"></label>
+      <label>Verified pricing source + JSON <textarea name="verified_pricing_json" placeholder='{"verified":true,"source_reference":"approved rate card"}'></textarea></label>
+      <label>Evidence, one per line <textarea name="evidence"></textarea></label>
+      <label>Source references, one per line <textarea name="source_references"></textarea></label>
+      <button class="btn" type="submit">Create proposal draft</button>
+    </form>
+    <ul id="proposal-list" class="os-list"></ul>
+  </section>
+
+  <section class="os-section" aria-labelledby="approvals-heading">
+    <h2 id="approvals-heading">Pending approvals</h2>
+    <p>Approvals bind exact payload, recipient/target, evidence, cost, risk, scope, jurisdiction + expiry. Approval checks do not execute external action in Phase3/9/10.</p>
+    <ul id="approval-list" class="os-list"></ul>
+  </section>
+
+  <section class="os-section" aria-labelledby="projects-heading">
+    <h2 id="projects-heading">Projects</h2>
+    <form class="os-form os-card" id="project-form">
+      <label>Name <input name="name" required maxlength="300"></label><label>Customer <input name="customer"></label><label>Owner <input name="owner"></label><label>Description <textarea name="description"></textarea></label><label>Budget minor units <input name="budget_minor" type="number" min="0" value="0"></label><label>Currency <input name="currency" value="USD" maxlength="3"></label><button class="btn" type="submit">Add project</button>
+    </form>
+    <ul id="project-list" class="os-list"></ul>
+  </section>
+
+  <section class="os-section" aria-labelledby="finance-heading">
+    <h2 id="finance-heading">Finance</h2>
+    <p><strong>Money actually received</strong>, invoiced/outstanding, verified expenses/profit, projected pipeline and forecast are separate. No projected revenue shown as received.</p>
+    <div id="finance-report" class="os-card"></div>
+    <form class="os-form os-card" id="invoice-form">
+      <label>Invoice number <input name="invoice_number" required></label><label>Amount minor units <input name="amount_minor" type="number" min="0" required></label><label>Currency <input name="currency" value="USD" maxlength="3"></label><label>Source <input name="source" required></label><label>Verification reference <input name="verification_reference"></label><label class="os-check"><input name="verified_invoice" type="checkbox"> Verified invoice</label><button class="btn" type="submit">Add verified invoice</button>
+    </form>
+  </section>
+
+  <section class="os-section" aria-labelledby="automation-heading">
+    <h2 id="automation-heading">AI agents + approval automation</h2>
+    <p>Only safe internal jobs. No sent outreach/proposals, publishing, purchases, spending, contracts, payments, calls, arbitrary tools, unapproved commitments. Per-agent + global kill, budgets, retries, idempotency, schedules + audit.</p>
+    <ul id="agent-list" class="os-list"></ul>
+    <ul id="job-list" class="os-list"></ul>
+    <div class="os-inline"><button type="button" class="btn" id="schedule-summary">Schedule safe daily summary</button><button type="button" class="btn btn--ghost" id="run-due">Run due safe jobs</button><button type="button" class="btn btn--ghost" id="automation-stop">Global stop</button></div>
+  </section>
+
+  <section class="os-section" aria-labelledby="notifications-heading"><h2 id="notifications-heading">Notifications</h2><ul id="notification-list" class="os-list"></ul></section>
+
+  <section class="os-section" aria-labelledby="voice-calls-heading">
+    <h2 id="voice-calls-heading">Voice assistant phone schedule</h2>
+    <p>Dashboard voice works separately. Phone calls are disabled unless separately configured + verified + within caps. Limited calls to verified <strong>me</strong>, short basic spoken notifications; no recording, arbitrary recipients, customer calls, natural ConversationRelay, paid service, voice commitments. Written summaries + usage contracts. Future incoming customer calls not implemented.</p>
+    <p id="voice-phone-status" class="os-muted"></p>
+    <ul id="voice-call-list" class="os-list"></ul>
+  </section>
+</main>
+</body>
+</html>

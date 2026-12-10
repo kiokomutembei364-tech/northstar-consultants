@@ -10,6 +10,7 @@ Run locally:
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -48,14 +49,24 @@ from fastapi import (
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, EmailStr, Field, field_validator
+
+from ai_engine import MemorySafetyError, OrchestrationError, build_orchestrator
+from business_os import BusinessStore, automation_enabled, kill_switch_active
+from voice import VoiceAssistant
 
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
 
 BASE_DIR = Path(__file__).resolve().parent
-PUBLIC_DIR = BASE_DIR
+# Source checkouts serve public/; generated flat deployments serve BASE_DIR.
+PUBLIC_DIR = (
+    BASE_DIR / "public"
+    if (BASE_DIR / "public" / "index.html").is_file()
+    else BASE_DIR
+)
 DATA_DIR = Path(os.environ.get("DATA_DIR", str(BASE_DIR / "data")))
 DB_PATH = DATA_DIR / "northstar.db"
 SESSION_COOKIE = "ns_session"
@@ -75,7 +86,7 @@ SAFE_STATIC_EXTENSIONS = {
     ".html", ".css", ".js", ".mjs", ".map",
     ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".bmp",
     ".woff", ".woff2", ".ttf", ".otf", ".eot",
-    ".webmanifest",
+    ".webmanifest", ".xml", ".txt",
 }
 PRIVATE_PATH_PREFIXES = (
     "/data", "/src", "/tests", "/__pycache__",
@@ -242,9 +253,21 @@ if OTP_ENABLED and not OTP_ACTIVE:
 # Database
 # ---------------------------------------------------------------------------
 
+class ClosingConnection(sqlite3.Connection):
+    """sqlite3's transactional context manager plus reliable close-on-exit."""
+
+    def __exit__(self, exc_type, exc_value, traceback) -> bool:
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
+
+
 def connect() -> sqlite3.Connection:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=10)
+    conn = sqlite3.connect(
+        DB_PATH, timeout=10, factory=ClosingConnection
+    )
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
@@ -623,8 +646,8 @@ def seed_admin_account() -> None:
                 ADMIN_PASSWORD, row["password_hash"]
             ):
                 conn.execute(
-                    "UPDATE users SET password_hash = ?, is_active = 1 "
-                    "WHERE id = ?",
+                    "UPDATE users SET password_hash = ?, is_active = 1, "
+                    "session_version = session_version + 1 WHERE id = ?",
                     (hash_password(ADMIN_PASSWORD), row["id"]),
                 )
                 print(
@@ -933,6 +956,40 @@ class InvitationCodesUpdate(BaseModel):
     admin_code: str | None = Field(default=None, max_length=64)
 
 
+class MemoryIn(BaseModel):
+    content: str = Field(min_length=1, max_length=4_000)
+    source_type: str = Field(min_length=1, max_length=80)
+    source_reference: str = Field(min_length=1, max_length=500)
+    memory_type: Literal[
+        "fact", "preference", "evidence", "summary", "event", "correction"
+    ] = "fact"
+    source_excerpt: str = Field(default="", max_length=4_000)
+    evidence: str = Field(default="", max_length=4_000)
+    subject_id: str = Field(default="", max_length=200)
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    verification_status: Literal[
+        "unverified", "observed", "verified", "inferred", "contradicted",
+        "superseded",
+    ] = "unverified"
+    tags: list[str] = Field(default_factory=list, max_length=30)
+    retention_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class MemoryCorrectionIn(BaseModel):
+    corrected_content: str = Field(min_length=1, max_length=4_000)
+    source_reference: str = Field(min_length=1, max_length=500)
+    evidence: str = Field(default="", max_length=4_000)
+    verification_status: Literal[
+        "unverified", "observed", "verified", "inferred", "contradicted",
+    ] = "verified"
+
+
+class AgentRestrictionIn(BaseModel):
+    allowed_memory_scopes: list[str] | None = Field(default=None, max_length=30)
+    allowed_tools: list[str] | None = Field(default=None, max_length=30)
+    allowed_outputs: list[str] | None = Field(default=None, max_length=30)
+
+
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=1500)
 
@@ -1118,12 +1175,40 @@ otp_limiter = RateLimiter(limit=20, window_seconds=600)
 # ---------------------------------------------------------------------------
 
 
+async def _safe_internal_scheduler(stop_event: asyncio.Event) -> None:
+    """Opt-in single-process scheduler; only BusinessStore SAFE_JOB_TYPES run."""
+    while not stop_event.is_set():
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            break
+        if stop_event.is_set():
+            break
+        if not automation_enabled() or kill_switch_active():
+            continue
+        try:
+            northstar_business.run_due_jobs(limit=20)
+        except Exception as exc:
+            # Never print payload/secrets; no external retry outside BusinessStore.
+            print(f"[northstar] Safe scheduler error ({type(exc).__name__}).")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
     seed_admin_account()
     seed_invitation_codes()
-    yield
+    stop_event = asyncio.Event()
+    scheduler_task = asyncio.create_task(_safe_internal_scheduler(stop_event))
+    try:
+        yield
+    finally:
+        stop_event.set()
+        scheduler_task.cancel()
+        try:
+            await scheduler_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(
@@ -1134,6 +1219,26 @@ app = FastAPI(
     openapi_url=None,
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(
+    request: Request, exc: StarletteHTTPException
+) -> Response:
+    """Serve a branded 404 page for browsers, JSON for API clients."""
+    if exc.status_code == 404 and not request.url.path.startswith("/api/"):
+        page = PUBLIC_DIR / "404.html"
+        if page.is_file():
+            return FileResponse(page, status_code=404, media_type="text/html")
+    headers = getattr(exc, "headers", None) or None
+    return JSONResponse(
+        {"detail": exc.detail}, status_code=exc.status_code, headers=headers
+    )
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon_ico() -> FileResponse:
+    return FileResponse(PUBLIC_DIR / "favicon.png", media_type="image/png")
 
 
 @app.middleware("http")
@@ -1149,8 +1254,17 @@ async def security_middleware(request: Request, call_next):
     response.headers.setdefault(
         "Referrer-Policy", "strict-origin-when-cross-origin"
     )
-    response.headers.setdefault(
-        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    voice_paths = {
+        "/northstar", "/dashboard/customer", "/dashboard/employee", "/admin",
+        "/customer-dashboard", "/employee-dashboard",
+    }
+    microphone = (
+        "microphone=(self)"
+        if request.url.path.lower() in voice_paths
+        else "microphone=()"
+    )
+    response.headers["Permissions-Policy"] = (
+        f"camera=(), {microphone}, geolocation=()"
     )
     response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
     response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
@@ -1295,8 +1409,7 @@ def _deliver_via_resend(message: EmailMessage) -> None:
                     f"Resend returned HTTP {response.status}."
                 )
     except HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")[:300]
-        raise RuntimeError(f"Resend rejected the email: {detail}") from exc
+        raise RuntimeError("Resend rejected the email.") from exc
 
 
 def _send_enquiry_notification(
@@ -1341,7 +1454,7 @@ Reply directly to this email to reach the client.
 """
     )
     _deliver_email(notification)
-    print(f"[northstar] Enquiry notification sent to {NOTIFY_EMAIL}.")
+    print("[northstar] Enquiry notification sent.")
 
 
 def _send_sms_otp(destination: str, code: str, portal: str) -> None:
@@ -1392,11 +1505,13 @@ def _send_sms_otp(destination: str, code: str, portal: str) -> None:
                     f"Africa's Talking returned status {status!r}."
                 )
         except HTTPError as exc:
-            detail = exc.read(300).decode("utf-8", "replace")
-            print(f"[northstar] SMS delivery failed ({exc.code}): {detail}")
+            print(f"[northstar] SMS delivery failed ({exc.code}).")
             raise RuntimeError("SMS delivery failed.") from exc
         except (URLError, ValueError) as exc:
-            print(f"[northstar] SMS delivery failed: {exc}")
+            print(
+                "[northstar] SMS delivery failed "
+                f"({type(exc).__name__})."
+            )
             raise RuntimeError("SMS delivery failed.") from exc
         return
 
@@ -1418,11 +1533,13 @@ def _send_sms_otp(destination: str, code: str, portal: str) -> None:
             if response.status >= 300:
                 raise RuntimeError(f"SMS provider returned {response.status}.")
     except HTTPError as exc:
-        detail = exc.read(300).decode("utf-8", "replace")
-        print(f"[northstar] SMS delivery failed ({exc.code}): {detail}")
+        print(f"[northstar] SMS delivery failed ({exc.code}).")
         raise RuntimeError("SMS delivery failed.") from exc
     except URLError as exc:
-        print(f"[northstar] SMS delivery failed: {exc.reason}")
+        print(
+            "[northstar] SMS delivery failed "
+            f"({type(exc).__name__})."
+        )
         raise RuntimeError("SMS delivery failed.") from exc
 
 
@@ -1440,7 +1557,10 @@ def _deliver_otp(
             return "email", email
         except Exception as exc:
             errors.append(f"email: {exc}")
-            print(f"[northstar] Email OTP delivery failed: {exc}")
+            print(
+                "[northstar] Email OTP delivery failed "
+                f"({type(exc).__name__})."
+            )
 
     if phone and sms_configured():
         try:
@@ -1448,7 +1568,10 @@ def _deliver_otp(
             return "sms", phone
         except Exception as exc:
             errors.append(f"sms: {exc}")
-            print(f"[northstar] SMS OTP delivery failed: {exc}")
+            print(
+                "[northstar] SMS OTP delivery failed "
+                f"({type(exc).__name__})."
+            )
 
     if not errors:
         if not email and not phone:
@@ -1752,7 +1875,7 @@ def chat_reply(message: str) -> dict[str, object]:
         phrase in text
         for phrase in (
             "human", "agent", "person", "speak to", "speak with", "talk to",
-            "talk with", "representative", "real person", "staff", "employee",
+            "talk with", "representative", "real person",
             "manager", "supervisor", "someone", "somebody", "help me with",
         )
     )
@@ -2830,8 +2953,16 @@ def change_password(payload: PasswordChangeIn, request: Request):
 
     with connect() as conn:
         conn.execute(
-            "UPDATE users SET password_hash = ? WHERE id = ?",
+            "UPDATE users SET password_hash = ?, "
+            "session_version = session_version + 1 WHERE id = ?",
             (hash_password(payload.new_password), user["id"]),
+        )
+        session_version_row = conn.execute(
+            "SELECT session_version FROM users WHERE id = ?", (user["id"],)
+        ).fetchone()
+        session_version = int(
+            (session_version_row["session_version"] if session_version_row else 1)
+            or 1
         )
         actor = user.get("username") or user.get("email") or user.get("phone") or "user"
         record_activity(
@@ -2846,21 +2977,217 @@ def change_password(payload: PasswordChangeIn, request: Request):
             entity_id=user["id"],
         )
     print(f"[northstar] Password changed for user #{user['id']}")
+
+    # Revoke every older session, then re-authenticate only this browser.
+    response = JSONResponse(
+        content={"ok": True, "message": "Your password has been updated."}
+    )
+    response.set_cookie(
+        SESSION_COOKIE,
+        make_session_token(user["id"], user["role"], session_version),
+        httponly=True,
+        secure=IS_PRODUCTION,
+        samesite="lax",
+        path="/",
+    )
+    return response
+
+
+# ---------------------------------------------------------------------------
+# Central AI orchestration + persistent memory + live bot chat
+# ---------------------------------------------------------------------------
+
+northstar_orchestrator = build_orchestrator(
+    DATA_DIR / "ai_memory", chat_reply
+)
+
+# Phase 4-12 additive real business records; existing northstar.db is untouched.
+northstar_business = BusinessStore(DATA_DIR / "northstar_business.db")
+northstar_voice = VoiceAssistant(northstar_business)
+
+
+def _origin_checked(request: Request) -> None:
+    if not same_origin(request):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+
+
+def _memory_api_error(exc: Exception) -> HTTPException:
+    return HTTPException(status_code=400, detail=str(exc)[:300])
+
+
+@app.get("/api/agents")
+def list_agents(user: dict = Depends(require_role(("admin",)))) -> dict[str, object]:
+    return {"ok": True, "agents": [agent.__dict__ for agent in northstar_orchestrator.registry.list()]}
+
+
+@app.get("/api/orchestrator/status")
+def orchestrator_status(user: dict = Depends(require_role(("admin",)))) -> dict[str, object]:
+    return {"ok": True, **northstar_orchestrator.status()}
+
+
+@app.get("/api/orchestrator/budget")
+def orchestrator_budget(user: dict = Depends(require_role(("admin",)))) -> dict[str, object]:
+    return {"ok": True, **northstar_orchestrator.budget.snapshot()}
+
+
+@app.post("/api/orchestrator/stop")
+def orchestrator_stop(
+    request: Request, user: dict = Depends(require_role(("admin",)))
+) -> dict[str, object]:
+    _origin_checked(request)
+    northstar_orchestrator.stop_all()
+    return {"ok": True, "kill_switch_active": True}
+
+
+@app.post("/api/orchestrator/resume")
+def orchestrator_resume(
+    request: Request, user: dict = Depends(require_role(("admin",)))
+) -> dict[str, object]:
+    _origin_checked(request)
+    northstar_orchestrator.resume_all()
     return {
         "ok": True,
-        "message": "Your password has been updated.",
+        "kill_switch_active": northstar_orchestrator.kill_switch_active,
+        "note": "Disabled agents remain disabled; environment kill switch cannot be cleared by API.",
     }
 
 
-# ---------------------------------------------------------------------------
-# Live bot chat
-# ---------------------------------------------------------------------------
+@app.post("/api/agents/{agent_name}/pause")
+def agent_pause(
+    agent_name: str, request: Request,
+    user: dict = Depends(require_role(("admin",))),
+) -> dict[str, object]:
+    _origin_checked(request)
+    try:
+        agent = northstar_orchestrator.pause_agent(agent_name)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Unknown agent.") from exc
+    return {"ok": True, "agent": agent.__dict__}
+
+
+@app.post("/api/agents/{agent_name}/stop")
+def agent_stop(
+    agent_name: str, request: Request,
+    user: dict = Depends(require_role(("admin",))),
+) -> dict[str, object]:
+    _origin_checked(request)
+    try:
+        agent = northstar_orchestrator.stop_agent(agent_name)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Unknown agent.") from exc
+    return {"ok": True, "agent": agent.__dict__}
+
+
+@app.post("/api/agents/{agent_name}/resume")
+def agent_resume(
+    agent_name: str, request: Request,
+    user: dict = Depends(require_role(("admin",))),
+) -> dict[str, object]:
+    _origin_checked(request)
+    try:
+        agent = northstar_orchestrator.resume_agent(agent_name)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Unknown agent.") from exc
+    return {"ok": True, "agent": agent.__dict__}
+
+
+@app.post("/api/agents/{agent_name}/restrict")
+def agent_restrict(
+    agent_name: str, payload: AgentRestrictionIn, request: Request,
+    user: dict = Depends(require_role(("admin",))),
+) -> dict[str, object]:
+    _origin_checked(request)
+    try:
+        agent = northstar_orchestrator.restrict_agent(
+            agent_name,
+            allowed_memory_scopes=payload.allowed_memory_scopes,
+            allowed_tools=payload.allowed_tools,
+            allowed_outputs=payload.allowed_outputs,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Unknown agent.") from exc
+    return {"ok": True, "agent": agent.__dict__}
+
+
+@app.get("/api/memory")
+def list_memory(
+    verification_status: str | None = Query(default=None, max_length=30),
+    limit: int = Query(default=50, ge=1, le=200),
+    user: dict = Depends(require_role(("admin",))),
+) -> dict[str, object]:
+    entries = northstar_orchestrator.memory.list(
+        user_scope=str(user["id"]), role=user["role"],
+        agent="orchestrator", verification_status=verification_status, limit=limit,
+    )
+    return {"ok": True, "items": [entry.__dict__ for entry in entries]}
+
+
+@app.post("/api/memory", status_code=status.HTTP_201_CREATED)
+def create_memory(
+    payload: MemoryIn, request: Request,
+    user: dict = Depends(require_role(("admin",))),
+) -> dict[str, object]:
+    _origin_checked(request)
+    try:
+        entry = northstar_orchestrator.memory.add(
+            content=payload.content,
+            source_type=payload.source_type,
+            source_reference=payload.source_reference,
+            memory_type=payload.memory_type,
+            source_excerpt=payload.source_excerpt,
+            evidence=payload.evidence,
+            subject_id=payload.subject_id,
+            confidence=payload.confidence,
+            verification_status=payload.verification_status,
+            user_scope=str(user["id"]),
+            role_scope=[user["role"], "admin"],
+            agent_scope=[],
+            tags=payload.tags,
+            retention_days=payload.retention_days,
+        )
+    except (ValueError, MemorySafetyError) as exc:
+        raise _memory_api_error(exc) from exc
+    return {"ok": True, "item": entry.__dict__}
+
+
+@app.post("/api/memory/{memory_id}/correct", status_code=status.HTTP_201_CREATED)
+def correct_memory(
+    memory_id: str, payload: MemoryCorrectionIn, request: Request,
+    user: dict = Depends(require_role(("admin",))),
+) -> dict[str, object]:
+    _origin_checked(request)
+    try:
+        entry = northstar_orchestrator.memory.correct(
+            memory_id,
+            payload.corrected_content,
+            source_reference=payload.source_reference,
+            evidence=payload.evidence,
+            verification_status=payload.verification_status,
+            user_scope=str(user["id"]),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Memory entry not found.") from exc
+    except (ValueError, MemorySafetyError) as exc:
+        raise _memory_api_error(exc) from exc
+    return {"ok": True, "item": entry.__dict__}
+
+
+@app.post("/api/memory/{memory_id}/delete")
+def delete_memory(
+    memory_id: str, request: Request,
+    user: dict = Depends(require_role(("admin",))),
+) -> dict[str, object]:
+    _origin_checked(request)
+    try:
+        northstar_orchestrator.memory.delete(memory_id, reason="user_request")
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Memory entry not found.") from exc
+    return {"ok": True, "id": memory_id, "deleted": True}
 
 
 @app.post("/api/chat")
 def chat(payload: ChatIn, request: Request) -> dict[str, object]:
-    if not same_origin(request):
-        raise HTTPException(status_code=403, detail="Origin not allowed.")
+    _origin_checked(request)
     client_ip = get_client_ip(request)
     if not chat_limiter.allow(client_ip):
         raise HTTPException(status_code=429, detail="Too many chat messages. Please try again shortly.")
@@ -2869,7 +3196,6 @@ def chat(payload: ChatIn, request: Request) -> dict[str, object]:
     if not message:
         raise HTTPException(status_code=400, detail="Type a message first.")
 
-    answer = chat_reply(message)
     user = get_current_user(request)
     actor = (
         user.get("username") or user.get("email") or user.get("phone") or "Visitor"
@@ -2877,11 +3203,24 @@ def chat(payload: ChatIn, request: Request) -> dict[str, object]:
         else "Visitor"
     )
     portal = user.get("role") or "customer" if user else "customer"
+    user_scope = str(user["id"]) if user else "anonymous"
+    try:
+        answer = northstar_orchestrator.customer_service(
+            message, user_scope=user_scope, requested_by=actor
+        )
+    except OrchestrationError as exc:
+        # Safe deterministic fallback? Kill switch/disabled must not be bypassed.
+        if northstar_orchestrator.kill_switch_active:
+            raise HTTPException(status_code=503, detail="AI kill switch is active.") from exc
+        # Preserve currently working chat only when no paid provider is involved;
+        # central validation failures return honest error, never invented output.
+        raise HTTPException(status_code=503, detail="AI orchestration is unavailable.") from exc
+
     with connect() as conn:
         record_activity(
             conn,
             event_type="chat_message",
-            summary="Chat inquiry: " + message[:180],
+            summary="Chat inquiry received; no raw message retained in activity log.",
             portal=portal,
             user_id=user["id"] if user else None,
             actor=actor,
@@ -3407,9 +3746,14 @@ def admin_update_user(
                     detail="At least one active administrator must remain.",
                 )
 
+        revoke_sessions = int(
+            new_role != target["role"]
+            or new_active != target["is_active"]
+        )
         conn.execute(
-            "UPDATE users SET role = ?, is_active = ? WHERE id = ?",
-            (new_role, new_active, target["id"]),
+            "UPDATE users SET role = ?, is_active = ?, "
+            "session_version = session_version + ? WHERE id = ?",
+            (new_role, new_active, revoke_sessions, target["id"]),
         )
 
         changes = []
@@ -3564,7 +3908,7 @@ def create_enquiry(request: Request, payload: EnquiryIn = Body(...)) -> JSONResp
             entity_id=enquiry_id,
         )
 
-    print(f"[northstar] New enquiry {code} (#{enquiry_id}) from {payload.email}")
+    print(f"[northstar] New enquiry {code} (#{enquiry_id}).")
     try:
         _send_enquiry_notification(
             enquiry_id,
@@ -3804,6 +4148,37 @@ app.add_api_route(
 )
 
 
+@app.get("/northstar")
+def northstar_business_page():
+    return auth_page("northstar.html")
+
+
+@app.get("/api/health")
+def health_check() -> dict[str, object]:
+    checks: dict[str, bool] = {}
+    for key, db_path in (
+        ("existing_db", DB_PATH),
+        ("business_db", DATA_DIR / "northstar_business.db"),
+    ):
+        try:
+            conn = sqlite3.connect(db_path, timeout=2)
+            try:
+                checks[key] = conn.execute("SELECT 1").fetchone()[0] == 1
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            checks[key] = False
+    return {
+        "ok": all(checks.values()),
+        "checks": checks,
+        "version": SITE_VERSION,
+        "automation_enabled": automation_enabled(),
+        "kill_switch_active": kill_switch_active(),
+        "paid_provider_enabled": False,
+        "external_actions_enabled": False,
+    }
+
+
 @app.get("/account/password")
 def account_password_page(request: Request):
     user = get_current_user(request)
@@ -3941,6 +4316,26 @@ def legacy_admin_register():
 @app.get("/account-password.html")
 def legacy_account_password():
     return RedirectResponse(url="/account/password", status_code=302)
+
+
+# Real Phase 4-12 business APIs; all mutations require admin + same-origin.
+from business_api import register_business_routes  # noqa: E402
+
+register_business_routes(
+    app, northstar_business, northstar_voice, require_role, same_origin
+)
+app.northstar_orchestrator = northstar_orchestrator
+
+
+# Keep unmatched API paths as JSON. Without this, the HTML static mount below
+# would answer them with the branded 404 page.
+@app.api_route(
+    "/api/{rest:path}",
+    methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    include_in_schema=False,
+)
+def api_not_found(rest: str) -> JSONResponse:
+    return JSONResponse({"detail": "Not found."}, status_code=404)
 
 
 app.mount(
