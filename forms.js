@@ -1,4 +1,4 @@
-/* NorthStar - customer and employee sign-in / registration forms */
+﻿/* NorthStar - customer and employee sign-in / registration forms */
 (function () {
   "use strict";
 
@@ -35,7 +35,8 @@
       value.charAt(0) === "/" &&
       value.charAt(1) !== "/" &&
       value.charAt(1) !== "\\" &&
-      value.indexOf("\\") === -1
+      value.indexOf("\\") === -1 &&
+      !/[\u0000-\u001f\u007f]/.test(value)
     ) {
       return value;
     }
@@ -428,7 +429,7 @@
       if (!username) {
         NS.showFormStatus(
           "register",
-          "Choose a username of 3–30 characters.",
+          "Choose a username of 3â€“30 characters.",
           "error"
         );
         return;
@@ -442,10 +443,10 @@
         if (emailInput) emailInput.focus();
         return;
       }
-      if (password.length < 6) {
+      if (password.length < 8) {
         NS.showFormStatus(
           "register",
-          "Password must be at least 6 characters.",
+          "Password must be at least 8 characters.",
           "error"
         );
         return;

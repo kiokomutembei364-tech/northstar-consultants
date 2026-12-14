@@ -1,4 +1,4 @@
-/* Secure customer password reset request + one-time token confirmation. */
+﻿/* Secure customer password reset request + one-time token confirmation. */
 (function () {
   "use strict";
 
@@ -84,8 +84,8 @@
       var newPassword = newPasswordField ? newPasswordField.value : "";
       var confirmPassword = confirmPasswordField ? confirmPasswordField.value : "";
 
-      if (newPassword.length < 6) {
-        setStatus("confirm-reset-status", "Password must be at least 6 characters.", "error");
+      if (newPassword.length < 8) {
+        setStatus("confirm-reset-status", "Password must be at least 8 characters.", "error");
         return;
       }
       if (newPassword !== confirmPassword) {

@@ -1,4 +1,4 @@
-/* NorthStar - change password */
+﻿/* NorthStar - change password */
 (function () {
   "use strict";
 
@@ -29,7 +29,10 @@
         greetingEl.textContent = "Hi, " + displayName;
         greetingEl.title = user.email || "";
       }
-      var dashboard = "/dashboard/" + (user.role || "customer");
+      var dashboard =
+        user.role === "admin"
+          ? "/admin"
+          : "/dashboard/" + (user.role || "customer");
       if (backLink) backLink.href = dashboard;
       if (portalLink) portalLink.href = dashboard;
     })
@@ -50,10 +53,10 @@
       if (currentInput) currentInput.focus();
       return;
     }
-    if (next.length < 6) {
+    if (next.length < 8) {
       NS.showFormStatus(
         "password",
-        "Your new password must be at least 6 characters.",
+        "Your new password must be at least 8 characters.",
         "error"
       );
       if (newInput) newInput.focus();

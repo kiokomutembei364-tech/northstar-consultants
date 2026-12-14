@@ -1,7 +1,7 @@
 """NorthStar Procurement Consultants - FastAPI backend with three-portal auth.
 
 Customers and employees register and sign in with a unique username or
-registered email address, plus password (minimum 6 characters). Administrators
+registered email address, plus password (minimum 8 characters). Administrators
 use a separate portal and are provisioned from the server environment. Sessions
 are signed, HttpOnly cookies.
 
@@ -851,7 +851,7 @@ class RegisterIn(BaseModel):
     email: EmailStr | None = Field(default=None, max_length=254)
     phone: str | None = Field(default=None, max_length=32)
     country_code: str | None = Field(default=None, max_length=10)
-    password: str = Field(min_length=6, max_length=128)
+    password: str = Field(min_length=8, max_length=128)
     role: Literal["customer", "employee"] = "customer"
     employee_code: str | None = Field(default=None, max_length=64)
     terms: bool
@@ -932,7 +932,7 @@ class LoginIn(BaseModel):
 
 class PasswordChangeIn(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
-    new_password: str = Field(min_length=6, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class PasswordResetRequestIn(BaseModel):
@@ -948,7 +948,7 @@ class PasswordResetRequestIn(BaseModel):
 
 class PasswordResetConfirmIn(BaseModel):
     token: str = Field(min_length=16, max_length=256)
-    new_password: str = Field(min_length=6, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class InvitationCodesUpdate(BaseModel):
@@ -1170,6 +1170,59 @@ auth_limiter = RateLimiter(limit=10, window_seconds=300)
 otp_limiter = RateLimiter(limit=20, window_seconds=600)
 
 
+class FailureTracker:
+    """Counts failed sign-ins per account identifier.
+
+    The per-address limiter above can be weakened when the app sits behind a
+    proxy that rewrites the client address. This tracker keys on the account
+    being attacked instead, so password guessing is stopped even when the
+    source address varies between attempts.
+    """
+
+    def __init__(self, limit: int, window_seconds: int) -> None:
+        self.limit = limit
+        self.window = window_seconds
+        self.failures: dict[str, deque[float]] = defaultdict(deque)
+        self.lock = Lock()
+
+    def _prune(self, now: float) -> None:
+        if len(self.failures) <= 10_000:
+            return
+        stale = [
+            stored
+            for stored, bucket in self.failures.items()
+            if not bucket or now - bucket[-1] > self.window
+        ]
+        for stored in stale:
+            del self.failures[stored]
+
+    def blocked(self, key: str) -> bool:
+        now = time.monotonic()
+        with self.lock:
+            bucket = self.failures.get(key)
+            if not bucket:
+                return False
+            while bucket and now - bucket[0] > self.window:
+                bucket.popleft()
+            if not bucket:
+                self.failures.pop(key, None)
+                return False
+            return len(bucket) >= self.limit
+
+    def record(self, key: str) -> None:
+        now = time.monotonic()
+        with self.lock:
+            self._prune(now)
+            self.failures.setdefault(key, deque()).append(now)
+
+    def clear(self, key: str) -> None:
+        with self.lock:
+            self.failures.pop(key, None)
+
+
+login_failures = FailureTracker(limit=8, window_seconds=900)
+
+
 # ---------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------
@@ -1243,7 +1296,18 @@ def favicon_ico() -> FileResponse:
 
 @app.middleware("http")
 async def security_middleware(request: Request, call_next):
-    if is_private_path(request.url.path):
+    mutating_api = (
+        request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
+        and request.url.path.startswith("/api/")
+    )
+    if mutating_api and not same_origin(request):
+        # Defence in depth: every state-changing API call is rejected when a
+        # browser announces a different origin, even if a route forgets its
+        # own check. Clients that send no Origin (curl, monitors) still work.
+        response = JSONResponse(
+            status_code=403, content={"detail": "Origin not allowed."}
+        )
+    elif is_private_path(request.url.path):
         response = JSONResponse(
             status_code=404, content={"detail": "Not found."}
         )
@@ -1285,6 +1349,16 @@ async def security_middleware(request: Request, call_next):
         "form-action 'self'; "
         "frame-ancestors 'none'",
     )
+    path = request.url.path
+    if path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    elif path == "/" or path.endswith(
+        (".html", ".css", ".js", ".mjs", ".json", ".xml", ".txt")
+    ):
+        # Revalidate markup, styles and scripts on every visit so a returning
+        # visitor picks up a security fix immediately instead of waiting for a
+        # heuristic cache lifetime to expire.
+        response.headers.setdefault("Cache-Control", "no-cache")
     return response
 
 
@@ -2394,6 +2468,15 @@ def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONRespo
             )
 
     identifier = payload.identifier.strip()
+    throttle_key = identifier.casefold()[:120]
+    if login_failures.blocked(throttle_key):
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "Too many failed sign-in attempts for this account. "
+                "Try again in a few minutes."
+            ),
+        )
     with connect() as conn:
         # Sign-in accepts the username or the registered email address.
         # Phone lookups remain for accounts created before usernames existed.
@@ -2415,8 +2498,10 @@ def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONRespo
                 ).fetchone()
 
     if not row or not row["is_active"]:
+        login_failures.record(throttle_key)
         raise HTTPException(status_code=401, detail="Invalid credentials.")
     if not verify_password(payload.password, row["password_hash"]):
+        login_failures.record(throttle_key)
         raise HTTPException(status_code=401, detail="Invalid credentials.")
 
     if row["role"] != portal:
@@ -2482,6 +2567,7 @@ def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONRespo
         row["id"], row["role"], int(row["session_version"] or 1)
     )
     max_age = SESSION_MAX_AGE if payload.remember else None
+    login_failures.clear(throttle_key)
     response = JSONResponse(
         status_code=200,
         content={
