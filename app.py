@@ -37,6 +37,7 @@ from urllib.request import Request as UrlRequest, urlopen
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 import bcrypt
 from fastapi import (
+    BackgroundTasks,
     Body,
     Depends,
     FastAPI,
@@ -71,6 +72,9 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", str(BASE_DIR / "data")))
 DB_PATH = DATA_DIR / "northstar.db"
 SESSION_COOKIE = "ns_session"
 SESSION_MAX_AGE = 7 * 24 * 60 * 60  # 7 days
+# Administrator sessions are intentionally short: a stolen admin cookie stops
+# working after half a day, and every sign-in must be repeated daily.
+ADMIN_SESSION_MAX_AGE = 12 * 60 * 60
 SITE_VERSION = "1.1.0"
 
 MAX_MESSAGE = 4000
@@ -605,6 +609,12 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
+# A real hash checked when the account does not exist, so a missing account and
+# a wrong password take the same time to answer. Without it the response speed
+# would tell an attacker which usernames are registered.
+_DUMMY_PASSWORD_HASH = hash_password(secrets.token_urlsafe(24))
+
+
 def seed_admin_account() -> None:
     """Create or refresh the operator-provisioned administrator account.
 
@@ -710,25 +720,28 @@ def make_session_token(
     )
 
 
-def parse_session_token(token: str | None) -> dict | None:
+def parse_session_token(token: str | None) -> tuple[dict, float] | None:
     if not token:
         return None
     try:
-        data = serializer.loads(token, max_age=SESSION_MAX_AGE)
+        data, issued = serializer.loads(
+            token, max_age=SESSION_MAX_AGE, return_timestamp=True
+        )
     except (SignatureExpired, BadSignature):
         return None
     if not isinstance(data, dict) or "uid" not in data or "role" not in data:
         return None
-    return data
+    return data, issued.timestamp()
 
 
 def get_current_user(
     request: Request,
 ) -> dict | None:
     token = request.cookies.get(SESSION_COOKIE)
-    data = parse_session_token(token) if token else None
-    if not data:
+    parsed = parse_session_token(token) if token else None
+    if not parsed:
         return None
+    data, issued_at = parsed
     with connect() as conn:
         row = conn.execute(
             "SELECT id, username, email, phone, country_code, role, is_active, "
@@ -736,6 +749,8 @@ def get_current_user(
             (data["uid"],),
         ).fetchone()
     if not row or not row["is_active"]:
+        return None
+    if row["role"] == "admin" and (time.time() - issued_at) > ADMIN_SESSION_MAX_AGE:
         return None
     session_version = int(row["session_version"] or 1)
     if data.get("sv") is None:
@@ -1168,6 +1183,10 @@ enquiry_limiter = RateLimiter(limit=5, window_seconds=600)
 chat_limiter = RateLimiter(limit=30, window_seconds=300)
 auth_limiter = RateLimiter(limit=10, window_seconds=300)
 otp_limiter = RateLimiter(limit=20, window_seconds=600)
+# Repeat submissions from the same address or email are the common spam
+# pattern; these caps leave normal use untouched.
+enquiry_email_limiter = RateLimiter(limit=3, window_seconds=3600)
+reset_email_limiter = RateLimiter(limit=3, window_seconds=3600)
 
 
 class FailureTracker:
@@ -2498,6 +2517,7 @@ def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONRespo
                 ).fetchone()
 
     if not row or not row["is_active"]:
+        verify_password(payload.password, _DUMMY_PASSWORD_HASH)
         login_failures.record(throttle_key)
         raise HTTPException(status_code=401, detail="Invalid credentials.")
     if not verify_password(payload.password, row["password_hash"]):
@@ -2566,7 +2586,12 @@ def _login_account(payload: LoginIn, request: Request, portal: str) -> JSONRespo
     token = make_session_token(
         row["id"], row["role"], int(row["session_version"] or 1)
     )
-    max_age = SESSION_MAX_AGE if payload.remember else None
+    if row["role"] == "admin":
+        # Administrators get a short, persistent session regardless of the
+        # remember flag.
+        max_age = ADMIN_SESSION_MAX_AGE
+    else:
+        max_age = SESSION_MAX_AGE if payload.remember else None
     login_failures.clear(throttle_key)
     response = JSONResponse(
         status_code=200,
@@ -2866,7 +2891,9 @@ def _send_password_reset_email(destination: str, reset_url: str) -> None:
 
 @app.post("/api/auth/password-reset/request")
 def request_password_reset(
-    payload: PasswordResetRequestIn, request: Request
+    payload: PasswordResetRequestIn,
+    request: Request,
+    background: BackgroundTasks,
 ):
     if not same_origin(request):
         raise HTTPException(status_code=403, detail="Origin not allowed.")
@@ -2875,6 +2902,10 @@ def request_password_reset(
         raise HTTPException(status_code=429, detail="Too many requests.")
 
     email = str(payload.email).strip().lower()
+    if not reset_email_limiter.allow(email):
+        # Identical reply to the normal path: neither the account existence nor
+        # the per-address throttle is visible to the caller.
+        return {"ok": True, "message": PASSWORD_RESET_MESSAGE}
     token = secrets.token_urlsafe(32)
     token_hash = _password_reset_digest(token)
     now = _utc_now()
@@ -2916,22 +2947,35 @@ def request_password_reset(
         reset_url = _public_base_url(request) + "/reset-password?" + urlencode(
             {"token": token}
         )
-        try:
-            _send_password_reset_email(destination, reset_url)
-        except Exception as exc:
-            # Keep the external response identical; a failed send must not reveal
-            # whether an account exists. Retire the token that cannot be delivered.
-            print(
-                "[northstar] Password reset email could not be sent: "
-                + type(exc).__name__
-            )
-            with connect() as conn:
-                conn.execute(
-                    "DELETE FROM password_reset_tokens WHERE token_hash = ?",
-                    (token_hash,),
-                )
+        # Sent after the response so delivery time cannot reveal whether the
+        # address belongs to an account.
+        background.add_task(
+            _deliver_password_reset,
+            token_hash,
+            destination,
+            reset_url,
+        )
 
     return {"ok": True, "message": PASSWORD_RESET_MESSAGE}
+
+
+def _deliver_password_reset(
+    token_hash: str, destination: str, reset_url: str
+) -> None:
+    try:
+        _send_password_reset_email(destination, reset_url)
+    except Exception as exc:
+        # A failed send must not reveal whether an account exists. Retire the
+        # token that cannot be delivered.
+        print(
+            "[northstar] Password reset email could not be sent: "
+            + type(exc).__name__
+        )
+        with connect() as conn:
+            conn.execute(
+                "DELETE FROM password_reset_tokens WHERE token_hash = ?",
+                (token_hash,),
+            )
 
 
 @app.post("/api/auth/password-reset/confirm")
@@ -3957,6 +4001,16 @@ def create_enquiry(request: Request, payload: EnquiryIn = Body(...)) -> JSONResp
             content={"ok": True, "id": None, "message": "Thank you."},
         )
 
+    email_key = str(payload.email).strip().lower()
+    if not enquiry_email_limiter.allow(email_key):
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "We already have your recent enquiry. Email us directly if it "
+                "is urgent."
+            ),
+        )
+
     created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with connect() as conn:
         code = _unique_enquiry_code(conn)
@@ -4256,12 +4310,7 @@ def health_check() -> dict[str, object]:
             checks[key] = False
     return {
         "ok": all(checks.values()),
-        "checks": checks,
-        "version": SITE_VERSION,
-        "automation_enabled": automation_enabled(),
-        "kill_switch_active": kill_switch_active(),
-        "paid_provider_enabled": False,
-        "external_actions_enabled": False,
+        "status": "healthy" if all(checks.values()) else "degraded",
     }
 
 
